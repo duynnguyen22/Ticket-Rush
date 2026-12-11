@@ -44,6 +44,24 @@ Tables: `users`, `venues`, `events`, `seats`, `orders`, `order_items`, `payments
 7. **API conventions.** Global `ValidationPipe`, one consistent error format via an exception filter, Swagger at `/docs`, env validated at startup with a committed `.env.example`.
 8. **Never commit secrets** or `.env` files.
 
+## Code design: SOLID
+
+All code in this repo follows SOLID. Apply it with judgment: don't add an abstraction until there is a second implementation or a test that needs it.
+
+- **S: Single Responsibility.** One reason to change per class.
+  - Controllers handle HTTP only: parse, validate, call a service, map the response. No business logic, no Prisma calls.
+  - Services hold business rules; repositories hold data access. Keep each file focused.
+  - Cross-cutting concerns (auth, logging, errors) go in guards, interceptors and filters, not in services.
+- **O: Open/Closed.** Extend by adding code, not by editing working code.
+  - Swappable behaviour sits behind an interface: locking strategies (Phase 2), payment providers, notification channels, cache stores.
+  - Prefer strategy/provider maps over growing `if/else` or `switch` chains on a type field.
+- **L: Liskov Substitution.** Every implementation of an interface must honour its contract: same inputs, same error semantics, no surprise side effects. Example: a mock payment provider and the real one both make the webhook verification throw on a bad signature, never return `false`.
+- **I: Interface Segregation.** Keep interfaces small and role-based (`SeatReader`, `SeatLocker`), not one large `SeatService` interface that callers only partly use. DTOs carry only the fields an endpoint needs.
+- **D: Dependency Inversion.** Depend on abstractions injected through NestJS DI.
+  - Inject interfaces by token (`@Inject(PAYMENT_PROVIDER)`), never `new` a dependency inside a class.
+  - Domain and service code must not import infrastructure (Prisma client, Redis, BullMQ) directly; reach it through an injected port.
+  - This is what makes services unit-testable with fakes while e2e tests use real Postgres.
+
 ## Commands
 
 ```bash
