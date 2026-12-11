@@ -62,6 +62,16 @@ All code in this repo follows SOLID. Apply it with judgment: don't add an abstra
   - Domain and service code must not import infrastructure (Prisma client, Redis, BullMQ) directly; reach it through an injected port.
   - This is what makes services unit-testable with fakes while e2e tests use real Postgres.
 
+## Code size & style
+
+- **Files: under 200 lines.** When a file nears the limit, split it by responsibility (for example, move helpers, DTOs or a sub-service into their own files). This applies to source and test files; generated files (Prisma client, migrations, lockfiles) are exempt.
+- **Functions do one thing.** If describing a function needs "and", split it. Keep them short, about 20 lines as a guide, and extract named helpers instead of adding comments to explain blocks.
+- **Clean and concise.**
+  - Descriptive names; no abbreviations or single-letter names except loop indexes.
+  - Use early returns over nested `if`s; nesting stays within 2 levels.
+  - At most 3 parameters; pass an options object beyond that.
+  - No dead code, commented-out code or unused imports.
+
 ## Commands
 
 ```bash
