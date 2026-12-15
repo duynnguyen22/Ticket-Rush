@@ -1,0 +1,185 @@
+// TicketRush data model. Source diagram: docs/erd.png (dbdiagram.io).
+// Money is BigInt in the smallest currency unit (VND has none: 500000 = 500,000 VND).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  // Extensionless relative imports: Nest compiles to CommonJS and Jest resolves them without a mapper.
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Enums ----------
+
+enum UserRole {
+  ADMIN
+  ORGANIZER
+  BUYER
+
+  @@map("user_role")
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+
+  @@map("event_status")
+}
+
+enum SeatStatus {
+  AVAILABLE
+  HELD // used from Week 6 (10-minute holds)
+  SOLD
+
+  @@map("seat_status")
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  EXPIRED
+  CANCELLED
+
+  @@map("order_status")
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+
+  @@map("payment_status")
+}
+
+// ---------- Models ----------
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String   @unique @db.VarChar(255) // store lowercased
+  passwordHash String   @map("password_hash") @db.VarChar(255) // bcrypt
+  fullName     String?  @map("full_name") @db.VarChar(100)
+  role         UserRole @default(BUYER)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organizedEvents Event[]
+  orders          Order[]
+
+  @@map("users")
+}
+
+model Venue {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @db.VarChar(150)
+  address   String
+  city      String   @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  events Event[]
+
+  @@map("venues")
+}
+
+model Event {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  venueId     String      @map("venue_id") @db.Uuid
+  organizerId String      @map("organizer_id") @db.Uuid
+  title       String      @db.VarChar(200)
+  description String?
+  startsAt    DateTime    @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime    @map("ends_at") @db.Timestamptz(3) // CHECK ends_at > starts_at: add in migration SQL
+  status      EventStatus @default(DRAFT)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  venue     Venue   @relation(fields: [venueId], references: [id])
+  organizer User    @relation(fields: [organizerId], references: [id])
+  seats     Seat[]
+  orders    Order[]
+
+  @@index([status, startsAt], map: "idx_events_status_starts_at")
+  @@index([venueId], map: "idx_events_venue_id")
+  @@index([organizerId], map: "idx_events_organizer_id")
+  @@map("events")
+}
+
+/// One row per seat per event. Never store an available_count.
+model Seat {
+  id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId    String     @map("event_id") @db.Uuid
+  section    String     @db.VarChar(50)
+  rowLabel   String     @map("row_label") @db.VarChar(10)
+  seatNumber String     @map("seat_number") @db.VarChar(10)
+  price      BigInt
+  status     SeatStatus @default(AVAILABLE)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  event      Event       @relation(fields: [eventId], references: [id])
+  orderItems OrderItem[]
+
+  @@unique([eventId, section, rowLabel, seatNumber], map: "uq_seats_event_position")
+  @@index([eventId, status], map: "idx_seats_event_status")
+  @@map("seats")
+}
+
+model Order {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
+  eventId     String      @map("event_id") @db.Uuid
+  status      OrderStatus @default(PENDING)
+  totalAmount BigInt      @map("total_amount") // snapshot: sum of order_items.unit_price
+  currency    String      @default("VND") @db.Char(3)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user     User        @relation(fields: [userId], references: [id])
+  event    Event       @relation(fields: [eventId], references: [id])
+  items    OrderItem[]
+  payments Payment[]
+
+  @@index([userId], map: "idx_orders_user_id")
+  @@index([eventId], map: "idx_orders_event_id")
+  @@map("orders")
+}
+
+/// No unique index on seat_id yet: Week 4 must be able to reproduce the oversell (fix C is Week 5).
+model OrderItem {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  seatId    String   @map("seat_id") @db.Uuid
+  unitPrice BigInt   @map("unit_price") // price at purchase time
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order Order @relation(fields: [orderId], references: [id])
+  seat  Seat  @relation(fields: [seatId], references: [id])
+
+  @@unique([orderId, seatId], map: "uq_order_items_order_seat")
+  @@index([seatId], map: "idx_order_items_seat_id")
+  @@map("order_items")
+}
+
+model Payment {
+  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId               String        @map("order_id") @db.Uuid // one order, many attempts
+  provider              String        @db.VarChar(30) // mock | stripe | vnpay
+  providerTransactionId String?       @map("provider_transaction_id") @db.VarChar(100)
+  amount                BigInt
+  currency              String        @default("VND") @db.Char(3)
+  status                PaymentStatus @default(PENDING)
+  paidAt                DateTime?     @map("paid_at") @db.Timestamptz(3)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order Order @relation(fields: [orderId], references: [id])
+
+  @@unique([provider, providerTransactionId], map: "uq_payments_provider_txn") // webhook dedupe (Phase 3)
+  @@index([orderId], map: "idx_payments_order_id")
+  @@map("payments")
+}

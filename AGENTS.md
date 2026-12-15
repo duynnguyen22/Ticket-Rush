@@ -12,7 +12,7 @@ It is also a learning portfolio project. Its method is **build → break → fix
 - **Database:** PostgreSQL 16 + Prisma (schema, migrations, seed)
 - **Cache / locks / rate limit:** Redis (from Phase 3)
 - **Background jobs:** BullMQ workers for payment confirmation and e-ticket email (from Phase 3)
-- **Auth:** JWT access token (15 min) + rotating refresh tokens stored hashed; argon2 for passwords
+- **Auth:** JWT access token (15 min) + rotating refresh tokens stored hashed; bcrypt for passwords
 - **Validation:** `class-validator` DTOs with a global `ValidationPipe`; env validated with zod at startup
 - **API docs:** Swagger/OpenAPI at `/docs`
 - **Frontend:** thin Next.js (App Router, TypeScript) in `web/`: event list, seat grid, checkout

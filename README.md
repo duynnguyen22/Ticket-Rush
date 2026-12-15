@@ -49,7 +49,11 @@ Requires Node 24, pnpm and Docker.
 ```bash
 cp .env.example .env                        # optional: defaults work without it
 docker compose up -d                        # Postgres 16 on localhost:5433
-cd api && pnpm install && pnpm start:dev    # http://localhost:3000
+cd api && pnpm install                      # approve Prisma/bcrypt build scripts if pnpm asks
+pnpm prisma migrate dev                     # create the tables
+pnpm prisma generate                        # generate the Prisma client into src/generated
+pnpm prisma db seed                         # 3 users, 1 venue, 1 event, 500 seats (wipes data)
+pnpm start:dev                              # http://localhost:3000/health
 ```
 
 DB GUI: host `localhost`, port `5433`, user/password/db `ticketrush`.
