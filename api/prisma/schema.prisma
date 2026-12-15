@@ -69,8 +69,27 @@ model User {
 
   organizedEvents Event[]
   orders          Order[]
+  refreshTokens   RefreshToken[]
 
   @@map("users")
+}
+
+/// One row per issued refresh token. All tokens from one login share a family_id;
+/// reusing a rotated (revoked) token revokes the whole family.
+model RefreshToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  familyId  String    @map("family_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64) // SHA-256 hex of the opaque token
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_refresh_tokens_user_id")
+  @@index([familyId], map: "idx_refresh_tokens_family_id")
+  @@map("refresh_tokens")
 }
 
 model Venue {

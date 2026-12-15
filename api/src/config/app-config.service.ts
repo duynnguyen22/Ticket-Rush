@@ -18,4 +18,20 @@ export class AppConfigService {
   get databaseUrl(): string {
     return this.config.get('DATABASE_URL', { infer: true });
   }
+
+  get jwtAccessSecret(): string {
+    return this.config.get('JWT_ACCESS_SECRET', { infer: true });
+  }
+
+  get jwtAccessTtlSeconds(): number {
+    return this.config.get('JWT_ACCESS_TTL_SECONDS', { infer: true });
+  }
+
+  get refreshTokenTtlDays(): number {
+    return this.config.get('REFRESH_TOKEN_TTL_DAYS', { infer: true });
+  }
+
+  get cookieSecure(): boolean {
+    return this.config.get('COOKIE_SECURE', { infer: true });
+  }
 }
