@@ -44,9 +44,12 @@ _Coming in Phase 2: naive vs. fixed oversell test, then cache before/after and a
 
 ## How to run
 
-_Coming in Day 0 / Week 1:_
+Requires Node 24, pnpm and Docker.
 
 ```bash
-docker compose up -d        # Postgres
-cd api && pnpm install && pnpm start:dev
+cp .env.example .env                        # optional: defaults work without it
+docker compose up -d                        # Postgres 16 on localhost:5433
+cd api && pnpm install && pnpm start:dev    # http://localhost:3000
 ```
+
+DB GUI: host `localhost`, port `5433`, user/password/db `ticketrush`.
