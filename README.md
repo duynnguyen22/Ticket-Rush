@@ -44,7 +44,13 @@ Architecture Decision Records live in [`docs/adr/`](docs/adr/).
 
 ## Benchmarks
 
-_Coming in Phase 2: naive vs. fixed oversell test, then cache before/after and a final capacity statement._
+### Oversell test (1,000 buyers → 100 seats)
+
+| Flow | Orders created | Seats sold | Oversold | Buy p95 | Buy req/s | Errors | Runs |
+|---|---|---|---|---|---|---|---|
+| Naive (Week 4) | 1,000 | 100 | **900** | 931–987 ms | 959–1,022 | 0 | 3/3 identical |
+
+Details and how to reproduce: [Bug: overselling](#bug-overselling). Fixed flows are added in Week 5.
 
 ## How to run
 
@@ -81,6 +87,36 @@ Manual checks by hand (API, Swagger, web buy flow): [docs/manual-testing.md](doc
 
 DB GUI: host `localhost`, port `5433`, user/password/db `ticketrush`.
 
-## Known bug (on purpose)
+## Bug: overselling
 
-`POST /orders` is the naive flow: read seat, check `AVAILABLE`, insert order, mark `SOLD`. Two buyers can both pass the check before either writes, so one seat can be sold twice. The race window is marked in `api/src/modules/orders/orders.service.ts`. Phase 2 reproduces it with k6, fixes it three ways and measures each fix.
+`POST /orders` is the naive flow: read seat, check `AVAILABLE`, insert order, mark `SOLD`. It is racy on purpose until Week 5 fixes it.
+
+**Reproduce it** (API running, Postgres up, k6 installed):
+
+```bash
+loadtest/run-oversell.sh naive
+```
+
+The script reseeds the database, adds 1,000 buyers (`api/prisma/seed-loadtest.ts`) and runs [`loadtest/oversell.js`](loadtest/oversell.js). Each buyer logs in, then all 1,000 send `POST /orders` for one of 100 seats in section A at the same instant, so each seat gets 10 buyers. Finally it counts the damage in the database with [`loadtest/check-oversell.sql`](loadtest/check-oversell.sql). Results are saved in [`loadtest/results/`](loadtest/results/).
+
+**Result (3 runs, 2026-12-16, MacBook, API in dev mode, Postgres 16 in Docker):** every buyer got `201 Created`. All 100 seats were sold 10 times each, to 10 different buyers: **900 oversold seats out of 1,000 orders**. The result was identical in all 3 runs.
+
+**Why it happens.** The check and the write are separate steps, and nothing stops a second buyer from acting between them:
+
+```
+time  Buyer A (tx A)                          Buyer B (tx B)
+ t1   SELECT seat A-1-1 → AVAILABLE
+ t2                                           SELECT seat A-1-1 → AVAILABLE
+ t3   check passes                            check passes
+ t4   INSERT order + order_item; UPDATE seat SET status='SOLD'; COMMIT
+ t5                                           INSERT order + order_item; UPDATE seat SET status='SOLD'; COMMIT
+      → two PAID orders for one seat. B's UPDATE doesn't fail: it sets SOLD again.
+```
+
+- The race window is between `findSeatsForPurchase` and `createPaidOrder` in [`orders.service.ts`](api/src/modules/orders/orders.service.ts).
+- The write cannot notice the problem. `updateMany` in [`orders.repository.ts`](api/src/modules/orders/orders.repository.ts) has no `AND status = 'AVAILABLE'`, and `order_items` has no unique rule per seat.
+- **Why 100%, not "a few".** The API shares a pool of 10 DB connections (node-postgres default). In a burst, all 1,000 `SELECT`s queue for the pool before any purchase transaction does, so every buyer reads the seat while it is still `AVAILABLE`. Under load, the race window is the pool wait (median ~700 ms), not microseconds.
+
+**Harness notes.** macOS accepts only 128 pending TCP connections (`kern.ipc.somaxconn`), and Node closes idle keep-alive connections after 5 s. So the script spreads logins over the 4 s before the start, and each buy reuses its warm connection. A first attempt that logged everyone in at once lost about 40% of requests to `connection reset` (`naive-run1-*` in results).
+
+**Study (Week 4):** PostgreSQL docs, [13.2 Transaction Isolation](https://www.postgresql.org/docs/16/transaction-iso.html) and [13.3 Explicit Locking](https://www.postgresql.org/docs/16/explicit-locking.html); *Designing Data-Intensive Applications*, ch. 7 (lost updates, write skew).

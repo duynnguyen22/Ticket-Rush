@@ -107,7 +107,7 @@ done; wait
 
 - [ ] Count the `201`s. More than one = oversell reproduced. Confirm in the DB:
   `docker exec ticketrush-postgres psql -U ticketrush -c "select count(*) from order_items where seat_id = '<SEAT>'"`
-- [ ] Note the result in `docs/log.md`; Phase 2 measures it properly with k6.
+- [ ] Note the result in `docs/log.md`. The full measurement (1,000 buyers → 100 seats) is `loadtest/run-oversell.sh`; see "Bug: overselling" in the README.
 
 ## 9. Database spot checks (pgAdmin or psql)
 
