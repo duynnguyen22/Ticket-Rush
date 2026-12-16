@@ -1,7 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import { OrderStatus, SeatStatus } from '../../generated/prisma/enums';
+import { Inject, Injectable } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client';
+import { OrderStatus } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
-import { NewPaidOrder, OrderDetails, PurchasableSeat } from './orders.types';
+import { SEAT_CLAIM } from './claims/seat-claim';
+import type { SeatClaim } from './claims/seat-claim';
+import { NewPaidOrder, OrderDetails } from './orders.types';
 
 const ORDER_SELECT = {
   id: true,
@@ -21,52 +24,44 @@ const ORDER_SELECT = {
 
 @Injectable()
 export class OrdersRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(SEAT_CLAIM) private readonly seatClaim: SeatClaim,
+  ) {}
 
-  /** A plain SELECT: no row lock, so the status it returns can be stale a moment later. */
-  async findSeatsForPurchase(seatIds: string[]): Promise<PurchasableSeat[]> {
-    const rows = await this.prisma.seat.findMany({
-      where: { id: { in: seatIds } },
-      include: { event: { select: { status: true } } },
+  /**
+   * One transaction: claim the seats (the strategy decides how), then insert the
+   * order. If the claim throws, nothing is written.
+   */
+  purchase(userId: string, seatIds: string[]): Promise<OrderDetails> {
+    return this.prisma.$transaction(async (tx) => {
+      const seats = await this.seatClaim.claim(tx, seatIds);
+      return insertPaidOrder(tx, { userId, eventId: seats[0].eventId, seats });
     });
-    return rows.map(({ event, ...seat }) => ({
-      ...seat,
-      eventStatus: event.status,
-    }));
   }
+}
 
-  /** Both writes commit together or not at all (one transaction). */
-  async createPaidOrder(order: NewPaidOrder): Promise<OrderDetails> {
-    const seatIds = order.seats.map((seat) => seat.id);
-    const [created] = await this.prisma.$transaction([
-      this.prisma.order.create({
-        data: {
-          userId: order.userId,
-          eventId: order.eventId,
-          status: OrderStatus.PAID,
-          totalAmount: sumPrices(order.seats),
-          items: {
-            create: order.seats.map((s) => ({
-              seatId: s.id,
-              unitPrice: s.price,
-            })),
-          },
-        },
-        select: ORDER_SELECT,
-      }),
-      // RACE (kept on purpose until Phase 2): no "AND status = 'AVAILABLE'" here,
-      // so a seat another buyer bought after our SELECT gets sold a second time.
-      this.prisma.seat.updateMany({
-        where: { id: { in: seatIds } },
-        data: { status: SeatStatus.SOLD },
-      }),
-    ]);
-    const { items, ...rest } = created;
-    return {
-      ...rest,
-      items: items.map(({ seat, ...item }) => ({ ...item, ...seat })),
-    };
-  }
+async function insertPaidOrder(
+  tx: Prisma.TransactionClient,
+  order: NewPaidOrder,
+): Promise<OrderDetails> {
+  const created = await tx.order.create({
+    data: {
+      userId: order.userId,
+      eventId: order.eventId,
+      status: OrderStatus.PAID,
+      totalAmount: sumPrices(order.seats),
+      items: {
+        create: order.seats.map((s) => ({ seatId: s.id, unitPrice: s.price })),
+      },
+    },
+    select: ORDER_SELECT,
+  });
+  const { items, ...rest } = created;
+  return {
+    ...rest,
+    items: items.map(({ seat, ...item }) => ({ ...item, ...seat })),
+  };
 }
 
 function sumPrices(seats: { price: bigint }[]): bigint {

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Env } from './env.schema';
+import { BuyStrategy, Env } from './env.schema';
 
 /** Typed access to validated env vars. Inject this, never read process.env. */
 @Injectable()
@@ -33,5 +33,9 @@ export class AppConfigService {
 
   get cookieSecure(): boolean {
     return this.config.get('COOKIE_SECURE', { infer: true });
+  }
+
+  get buyStrategy(): BuyStrategy {
+    return this.config.get('BUY_STRATEGY', { infer: true });
   }
 }

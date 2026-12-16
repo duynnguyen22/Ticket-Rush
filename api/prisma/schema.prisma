@@ -175,6 +175,11 @@ model OrderItem {
   seatId    String   @map("seat_id") @db.Uuid
   unitPrice BigInt   @map("unit_price") // price at purchase time
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  // Set when the order expires or is cancelled (Week 6). While NULL the item is an
+  // "active ticket": a partial unique index on (seat_id) WHERE released_at IS NULL
+  // (migration order_items_active_seat_unique) makes a second active ticket for a
+  // seat impossible. Prisma can't express partial indexes, so it lives in SQL only.
+  releasedAt DateTime? @map("released_at") @db.Timestamptz(3)
 
   order Order @relation(fields: [orderId], references: [id])
   seat  Seat  @relation(fields: [seatId], references: [id])

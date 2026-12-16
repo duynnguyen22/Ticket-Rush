@@ -1,5 +1,14 @@
 import { z } from 'zod';
 
+/** How POST /orders claims seats (Week 5: compared with k6, see ADR-002). */
+export const BUY_STRATEGIES = [
+  'naive',
+  'pessimistic',
+  'skip_locked',
+  'optimistic',
+] as const;
+export type BuyStrategy = (typeof BUY_STRATEGIES)[number];
+
 export const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
@@ -11,6 +20,7 @@ export const envSchema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
   // true behind HTTPS (Phase 4); false for http://localhost
   COOKIE_SECURE: z.stringbool().default(false),
+  BUY_STRATEGY: z.enum(BUY_STRATEGIES).default('pessimistic'),
 });
 
 export type Env = z.infer<typeof envSchema>;

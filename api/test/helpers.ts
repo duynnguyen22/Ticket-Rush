@@ -24,10 +24,15 @@ export interface ErrorBody {
   timestamp: string;
 }
 
-export async function createTestApp(): Promise<TestContext> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  }).compile();
+/** `overrides` swaps providers by token (e.g. a seat-claim strategy) before compiling. */
+export async function createTestApp(
+  overrides: Record<symbol, object> = {},
+): Promise<TestContext> {
+  let builder = Test.createTestingModule({ imports: [AppModule] });
+  for (const token of Object.getOwnPropertySymbols(overrides)) {
+    builder = builder.overrideProvider(token).useValue(overrides[token]);
+  }
+  const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   setupSwagger(app);
   await app.init();

@@ -16,6 +16,7 @@ describe('validateEnv', () => {
       JWT_ACCESS_TTL_SECONDS: 900,
       REFRESH_TOKEN_TTL_DAYS: 7,
       COOKIE_SECURE: true,
+      BUY_STRATEGY: 'pessimistic',
     });
   });
 
