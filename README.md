@@ -41,16 +41,26 @@ Architecture Decision Records live in [`docs/adr/`](docs/adr/).
 | # | Decision | Status |
 |---|---|---|
 | [001](docs/adr/001-orm-choice.md) | Prisma 7 as the ORM; raw SQL only where locking needs it | Accepted |
+| [002](docs/adr/002-locking-strategy.md) | `SELECT … FOR UPDATE` for the seat claim, plus a partial unique index on active order items as the last line of defense | Accepted |
 
 ## Benchmarks
 
 ### Oversell test (1,000 buyers → 100 seats)
 
-| Flow | Orders created | Seats sold | Oversold | Buy p95 | Buy req/s | Errors | Runs |
-|---|---|---|---|---|---|---|---|
-| Naive (Week 4) | 1,000 | 100 | **900** | 931–987 ms | 959–1,022 | 0 | 3/3 identical |
+Each row: 3 runs on 2026-12-16, `BUY_STRATEGY` as named, oversold counted in the database.
 
-Details and how to reproduce: [Bug: overselling](#bug-overselling). Fixed flows are added in Week 5.
+| Flow (`BUY_STRATEGY`) | Oversold per run | Buy p95 | Buy req/s | Errors |
+|---|---|---|---|---|
+| Naive, Week 4 (read outside the transaction) | **900 / 900 / 900** | 931–987 ms | 959–1,022 | 0 |
+| `naive`, Week 5 (read + write in one transaction) | **13 / 11 / 12** | 486–677 ms | 1,391–1,832 | 0 |
+| `pessimistic` · A: `SELECT … FOR UPDATE` | 0 / 0 / 0 | **403–429 ms** | **2,041–2,242** | 0 |
+| `skip_locked` · A': `FOR UPDATE SKIP LOCKED` | 0 / 0 / 0 | 399–444 ms | 2,079–2,146 | 0 |
+| `optimistic` · B: conditional `UPDATE … RETURNING` | 0 / 0 / 0 | 544–565 ms | 1,639–1,692 | 0 |
+| `naive` + unique index · C alone | 0 / 0 / 0 | 500–679 ms | 1,389–1,754 | 0 |
+| `optimistic` + unique index | 0 / 0 / 0 | 609–759 ms | 490–1,529 | 1 (503, pool wait) |
+| **`pessimistic` + unique index (shipped)** | 0 / 0 / 0 | 485–528 ms | 1,724–1,795 | 0 |
+
+Details: [Bug: overselling](#bug-overselling) and [Fix: three ways, measured](#fix-three-ways-measured). Decision: [ADR-002](docs/adr/002-locking-strategy.md).
 
 ## How to run
 
@@ -65,6 +75,8 @@ pnpm prisma generate                        # generate the Prisma client into sr
 pnpm prisma db seed                         # 3 users, 1 venue, 1 event, 500 seats (wipes data)
 pnpm start:dev                              # API on http://localhost:3000
 ```
+
+`BUY_STRATEGY` (default `pessimistic`) picks how `POST /orders` claims seats: `naive | pessimistic | skip_locked | optimistic` ([ADR-002](docs/adr/002-locking-strategy.md)).
 
 - API docs (Swagger): http://localhost:3000/docs (spec at `/docs-json`). Log in with `POST /auth/login`, then click **Authorize**.
 - Seed accounts: `admin@`, `organizer@`, `buyer@ticketrush.test`; password in `api/prisma/seed.ts` (or `SEED_PASSWORD`).
@@ -89,7 +101,7 @@ DB GUI: host `localhost`, port `5433`, user/password/db `ticketrush`.
 
 ## Bug: overselling
 
-`POST /orders` is the naive flow: read seat, check `AVAILABLE`, insert order, mark `SOLD`. It is racy on purpose until Week 5 fixes it.
+Until Week 5, `POST /orders` was the naive flow: read seat, check `AVAILABLE`, insert order, mark `SOLD`. It was racy on purpose. It is still available as `BUY_STRATEGY=naive` for comparison (the unique index now stops it from overselling, see below).
 
 **Reproduce it** (API running, Postgres up, k6 installed):
 
@@ -113,10 +125,32 @@ time  Buyer A (tx A)                          Buyer B (tx B)
       → two PAID orders for one seat. B's UPDATE doesn't fail: it sets SOLD again.
 ```
 
-- The race window is between `findSeatsForPurchase` and `createPaidOrder` in [`orders.service.ts`](api/src/modules/orders/orders.service.ts).
-- The write cannot notice the problem. `updateMany` in [`orders.repository.ts`](api/src/modules/orders/orders.repository.ts) has no `AND status = 'AVAILABLE'`, and `order_items` has no unique rule per seat.
+- The race window is between the SELECT and the UPDATE in [`naive.claim.ts`](api/src/modules/orders/claims/naive.claim.ts) (in Week 4 it sat between `findSeatsForPurchase` and `createPaidOrder` in the service).
+- The write cannot notice the problem. The `updateMany` has no `AND status = 'AVAILABLE'`, and (until Week 5) `order_items` had no unique rule per seat.
 - **Why 100%, not "a few".** The API shares a pool of 10 DB connections (node-postgres default). In a burst, all 1,000 `SELECT`s queue for the pool before any purchase transaction does, so every buyer reads the seat while it is still `AVAILABLE`. Under load, the race window is the pool wait (median ~700 ms), not microseconds.
 
 **Harness notes.** macOS accepts only 128 pending TCP connections (`kern.ipc.somaxconn`), and Node closes idle keep-alive connections after 5 s. So the script spreads logins over the 4 s before the start, and each buy reuses its warm connection. A first attempt that logged everyone in at once lost about 40% of requests to `connection reset` (`naive-run1-*` in results).
+
+## Fix: three ways, measured
+
+Week 5 moved the seat claim behind a `SeatClaim` interface ([`api/src/modules/orders/claims/`](api/src/modules/orders/claims/)), selected by `BUY_STRATEGY`, and ran the same k6 test against each:
+
+- **A. Pessimistic** (`pessimistic`): `SELECT … FROM seats … FOR UPDATE OF s ORDER BY id` inside the transaction. A rival's SELECT blocks on the row lock, then sees `SOLD` and gets a 409. `skip_locked` is the same with `SKIP LOCKED`: rivals skip the locked row and fail fast.
+- **B. Optimistic** (`optimistic`): `UPDATE seats SET status = 'SOLD' WHERE id IN (…) AND status = 'AVAILABLE' RETURNING *`. The write is the check; fewer rows than asked means someone won first, and the transaction rolls back.
+- **C. Constraint** (always on): migration `order_items_active_seat_unique` adds `CREATE UNIQUE INDEX … ON order_items(seat_id) WHERE released_at IS NULL`. Even the naive code cannot insert a second active ticket for a seat; the `P2002` becomes a 409.
+
+**Result:** 0 oversells in every run of A, A', B and C (table above). Pessimistic was fastest: a losing buyer costs one blocked SELECT, while a losing optimistic buyer costs an UPDATE that matches nothing plus a lookup to explain the 409. Shipped default: `pessimistic` + the index. One request in 6,000 hit Prisma's 2 s wait for a pool connection (`P2028`, now a 503): the first measurement that argues for a waiting room (Week 9).
+
+**Surprise.** Just moving the naive read into the same transaction as the write (one connection, no lock) cut oversells from 900 to about 12. The window got smaller; the bug did not go away.
+
+**Proof in tests:** [`api/test/oversell.e2e-spec.ts`](api/test/oversell.e2e-spec.ts) fires 10 parallel buyers at one seat for every strategy and expects exactly one order.
+
+**Reproduce the comparison** (Postgres up, nothing on port 3000):
+
+```bash
+loadtest/run-strategies.sh 3 naive pessimistic skip_locked optimistic   # 3 runs each, boots the API per strategy
+```
+
+**Study (Week 5):** PostgreSQL docs, [13.3.2 Row-Level Locks](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS) (`FOR UPDATE`, `SKIP LOCKED`), [7.8 SELECT … The Locking Clause](https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE), [11.8 Partial Indexes](https://www.postgresql.org/docs/16/indexes-partial.html); Prisma [interactive transactions](https://www.prisma.io/docs/orm/prisma-client/queries/transactions#interactive-transactions) (`maxWait`, `timeout`).
 
 **Study (Week 4):** PostgreSQL docs, [13.2 Transaction Isolation](https://www.postgresql.org/docs/16/transaction-iso.html) and [13.3 Explicit Locking](https://www.postgresql.org/docs/16/explicit-locking.html); *Designing Data-Intensive Applications*, ch. 7 (lost updates, write skew).

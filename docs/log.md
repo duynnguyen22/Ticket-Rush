@@ -11,3 +11,8 @@ Three lines a day: what I did · what broke · what I learned.
 - Did: k6 oversell test (1,000 distinct buyers → 100 seats) + DB check script; naive flow oversold 900 of 1,000 orders, 3/3 runs identical
 - Broke: first run lost ~40% of requests to "connection reset": macOS accept queue is 128 (somaxconn) and Node drops idle keep-alive after 5 s; fixed by staggering logins just before the burst
 - Learned: under load the race window is the connection-pool wait (~700 ms median), not microseconds, so the oversell is total, not occasional
+
+## 2026-12-16 · Week 5
+- Did: seat claim behind a `SeatClaim` strategy (naive / FOR UPDATE / SKIP LOCKED / conditional UPDATE) picked by `BUY_STRATEGY`; partial unique index on active order items; e2e "10 rivals → 1 order" per strategy; k6 matrix via `loadtest/run-strategies.sh`; ADR-002
+- Broke: first matrix run's `kill` hit the wrapper subshell, not node, so "pessimistic" runs silently hit the still-running naive API (needed `exec`); one `P2028` pool-wait timeout under a slow burst, now a 503
+- Learned: FOR UPDATE was the fastest fix (p95 ≈ 410 ms vs 550 ms optimistic); moving the naive read into the write's transaction cut oversells from 900 to ~12 without fixing anything, so rarity is not correctness

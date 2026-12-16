@@ -14,6 +14,17 @@ const PRISMA_CODES: Record<string, MappedError> = {
     message: 'Referenced resource does not exist',
   },
   P2025: { status: HttpStatus.NOT_FOUND, message: 'Resource not found' },
+  // Serialization failure or deadlock: the transaction was rolled back; the client may retry.
+  P2034: {
+    status: HttpStatus.CONFLICT,
+    message: 'Conflicting update, please retry',
+  },
+  // Could not get a DB connection within the transaction's maxWait: the pool is
+  // saturated (seen once in 6,000 flash-sale requests, Week 5). Retryable.
+  P2028: {
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+    message: 'The system is busy, please retry',
+  },
 };
 
 export function mapPrismaError(exception: unknown): MappedError | undefined {
