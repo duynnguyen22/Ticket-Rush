@@ -36,7 +36,11 @@ Each box is added only when a measured problem asks for it.
 
 ## Decisions
 
-Architecture Decision Records live in [`docs/adr/`](docs/adr/). _None yet._
+Architecture Decision Records live in [`docs/adr/`](docs/adr/).
+
+| # | Decision | Status |
+|---|---|---|
+| [001](docs/adr/001-orm-choice.md) | Prisma 7 as the ORM; raw SQL only where locking needs it | Accepted |
 
 ## Benchmarks
 
@@ -47,13 +51,36 @@ _Coming in Phase 2: naive vs. fixed oversell test, then cache before/after and a
 Requires Node 24, pnpm and Docker.
 
 ```bash
-cp .env.example .env                        # optional: defaults work without it
+cp .env.example .env                        # then set JWT_ACCESS_SECRET: openssl rand -base64 48
 docker compose up -d                        # Postgres 16 on localhost:5433
 cd api && pnpm install                      # approve Prisma/bcrypt build scripts if pnpm asks
 pnpm prisma migrate dev                     # create the tables
 pnpm prisma generate                        # generate the Prisma client into src/generated
 pnpm prisma db seed                         # 3 users, 1 venue, 1 event, 500 seats (wipes data)
-pnpm start:dev                              # http://localhost:3000/health
+pnpm start:dev                              # API on http://localhost:3000
 ```
 
+- API docs (Swagger): http://localhost:3000/docs (spec at `/docs-json`). Log in with `POST /auth/login`, then click **Authorize**.
+- Seed accounts: `admin@`, `organizer@`, `buyer@ticketrush.test`; password in `api/prisma/seed.ts` (or `SEED_PASSWORD`).
+
+Frontend (thin Next.js, talks to the API through a `/api` rewrite):
+
+```bash
+cd web && pnpm install
+cp .env.example .env.local                  # API_URL=http://localhost:3000
+pnpm dev                                    # http://localhost:3001
+```
+
+Tests (unit with fakes + e2e against a separate `<db>_test` Postgres database, created automatically):
+
+```bash
+cd api && pnpm test:all
+```
+
+Manual checks by hand (API, Swagger, web buy flow): [docs/manual-testing.md](docs/manual-testing.md).
+
 DB GUI: host `localhost`, port `5433`, user/password/db `ticketrush`.
+
+## Known bug (on purpose)
+
+`POST /orders` is the naive flow: read seat, check `AVAILABLE`, insert order, mark `SOLD`. Two buyers can both pass the check before either writes, so one seat can be sold twice. The race window is marked in `api/src/modules/orders/orders.service.ts`. Phase 2 reproduces it with k6, fixes it three ways and measures each fix.

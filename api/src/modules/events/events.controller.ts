@@ -1,3 +1,4 @@
+import { ApiTags } from '@nestjs/swagger';
 import {
   Body,
   Controller,
@@ -17,6 +18,7 @@ import { EventResponseDto } from './dto/event-response.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import { EventsService } from './events.service';
 
+@ApiTags('events (organizer)')
 @Controller('events')
 @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
 export class EventsController {

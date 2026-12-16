@@ -13,6 +13,18 @@ export interface EventDetails {
   updatedAt: Date;
 }
 
+/** What buyers see in the catalog: no organizer internals, plus live seat availability. */
+export interface EventSummary {
+  id: string;
+  title: string;
+  description: string | null;
+  startsAt: Date;
+  endsAt: Date;
+  venueName: string;
+  venueCity: string;
+  availableSeats: number;
+}
+
 export interface NewEvent {
   venueId: string;
   organizerId: string;

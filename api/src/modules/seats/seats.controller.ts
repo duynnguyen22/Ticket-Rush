@@ -1,3 +1,4 @@
+import { ApiTags } from '@nestjs/swagger';
 import { Body, Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import type { AuthUser } from '../../common/auth/auth-user';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -6,6 +7,7 @@ import { UserRole } from '../../generated/prisma/enums';
 import { CreateSeatsDto } from './dto/create-seats.dto';
 import { SeatsService } from './seats.service';
 
+@ApiTags('seats (organizer)')
 @Controller('events/:eventId/seats')
 @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
 export class SeatsController {

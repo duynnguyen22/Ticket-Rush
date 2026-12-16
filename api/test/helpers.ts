@@ -6,6 +6,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { UserRole } from '../src/generated/prisma/enums';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { setupSwagger } from '../src/swagger';
 
 export const PASSWORD = 'e2e-password-123';
 
@@ -28,6 +29,7 @@ export async function createTestApp(): Promise<TestContext> {
     imports: [AppModule],
   }).compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
+  setupSwagger(app);
   await app.init();
   return { app, prisma: app.get(PrismaService) };
 }
