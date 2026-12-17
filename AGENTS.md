@@ -116,6 +116,7 @@ Apply with judgment: don't add an abstraction until a second implementation or a
 7. **Do not modify** without explicit permission: `.env*` files, applied migrations, `pnpm-lock.yaml` by hand, saved results in `loadtest/results/`, Terraform state.
 8. **Dependencies.** Don't install new packages unless requested or the current phase calls for them.
 9. **Never commit secrets.** Config comes from env vars; keep `.env.example` up to date.
+10. **Always end with a short summary.** Every reply that changed something closes with a 3–5 line recap: what was done (files touched, commands run), what was verified (lint, type-check, tests, k6) and anything left open or needing the owner's decision. Keep it concise; no narration of intermediate steps.
 
 ## Roadmap
 | Phase | Focus | Weeks |
