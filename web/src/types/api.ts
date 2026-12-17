@@ -54,12 +54,15 @@ export interface OrderItem {
   unitPrice: number;
 }
 
+export type OrderStatus = "PENDING" | "PAID" | "EXPIRED" | "CANCELLED";
+
 export interface OrderResponse {
   id: string;
   eventId: string;
-  status: "PAID";
+  status: OrderStatus;
   totalAmount: number;
   currency: "VND";
+  expiresAt: string | null;
   createdAt: string;
   items: OrderItem[];
 }

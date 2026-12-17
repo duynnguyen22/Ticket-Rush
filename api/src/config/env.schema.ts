@@ -21,6 +21,8 @@ export const envSchema = z.object({
   // true behind HTTPS (Phase 4); false for http://localhost
   COOKIE_SECURE: z.stringbool().default(false),
   BUY_STRATEGY: z.enum(BUY_STRATEGIES).default('pessimistic'),
+  // How long POST /orders holds seats before an unpaid order expires (Week 6).
+  HOLD_TTL_SECONDS: z.coerce.number().int().positive().default(600),
 });
 
 export type Env = z.infer<typeof envSchema>;

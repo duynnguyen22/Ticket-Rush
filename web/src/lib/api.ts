@@ -82,13 +82,45 @@ export function login(email: string, password: string): Promise<LoginResponse> {
 export function createOrder(
   accessToken: string,
   seatIds: string[],
+  idempotencyKey: string,
 ): Promise<OrderResponse> {
   return requestJson<OrderResponse>("/api/orders", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
+      "Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify({ seatIds }),
   });
+}
+
+export function payOrder(
+  accessToken: string,
+  orderId: string,
+): Promise<OrderResponse> {
+  return requestJson<OrderResponse>(
+    `/api/orders/${encodeURIComponent(orderId)}/pay`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
+}
+
+export function cancelOrder(
+  accessToken: string,
+  orderId: string,
+): Promise<OrderResponse> {
+  return requestJson<OrderResponse>(
+    `/api/orders/${encodeURIComponent(orderId)}/cancel`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
 }

@@ -7,7 +7,7 @@ import { SeatClaim } from './seat-claim';
 
 /**
  * The Week 3 flow, kept as the baseline: plain SELECT -> check -> unconditional
- * UPDATE. Two buyers can both see AVAILABLE and both mark SOLD (Week 4: 900
+ * UPDATE. Two buyers can both see AVAILABLE and both mark the seat (Week 4: 900
  * oversells out of 1,000). With the Week 5 unique index it can no longer
  * oversell, but it only finds out when the INSERT fails (P2002 -> 409).
  */
@@ -16,6 +16,7 @@ export class NaiveClaim implements SeatClaim {
   async claim(
     tx: Prisma.TransactionClient,
     seatIds: string[],
+    holdUntil: Date,
   ): Promise<PurchasableSeat[]> {
     const rows = await tx.seat.findMany({
       where: { id: { in: seatIds } },
@@ -28,7 +29,7 @@ export class NaiveClaim implements SeatClaim {
     assertPurchasable(seats, seatIds.length);
     await tx.seat.updateMany({
       where: { id: { in: seatIds } },
-      data: { status: SeatStatus.SOLD },
+      data: { status: SeatStatus.HELD, holdExpiresAt: holdUntil },
     });
     return seats;
   }

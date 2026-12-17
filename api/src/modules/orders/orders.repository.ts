@@ -4,16 +4,19 @@ import { OrderStatus } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SEAT_CLAIM } from './claims/seat-claim';
 import type { SeatClaim } from './claims/seat-claim';
-import { NewPaidOrder, OrderDetails } from './orders.types';
+import { NewPendingOrder, OrderDetails } from './orders.types';
 
-const ORDER_SELECT = {
+export const ORDER_SELECT = {
   id: true,
+  userId: true,
   eventId: true,
   status: true,
   totalAmount: true,
   currency: true,
+  expiresAt: true,
   createdAt: true,
   items: {
+    where: { releasedAt: null },
     select: {
       seatId: true,
       unitPrice: true,
@@ -21,6 +24,14 @@ const ORDER_SELECT = {
     },
   },
 } as const;
+
+type OrderRow = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
+
+export interface HoldRequest {
+  userId: string;
+  seatIds: string[];
+  holdUntil: Date;
+}
 
 @Injectable()
 export class OrdersRepository {
@@ -30,26 +41,40 @@ export class OrdersRepository {
   ) {}
 
   /**
-   * One transaction: claim the seats (the strategy decides how), then insert the
-   * order. If the claim throws, nothing is written.
+   * One transaction: claim the seats (the strategy decides how), then insert a
+   * PENDING order that holds them. If the claim throws, nothing is written.
    */
-  purchase(userId: string, seatIds: string[]): Promise<OrderDetails> {
+  hold({ userId, seatIds, holdUntil }: HoldRequest): Promise<OrderDetails> {
     return this.prisma.$transaction(async (tx) => {
-      const seats = await this.seatClaim.claim(tx, seatIds);
-      return insertPaidOrder(tx, { userId, eventId: seats[0].eventId, seats });
+      const seats = await this.seatClaim.claim(tx, seatIds, holdUntil);
+      return insertPendingOrder(tx, {
+        userId,
+        eventId: seats[0].eventId,
+        seats,
+        expiresAt: holdUntil,
+      });
     });
+  }
+
+  async findOwned(id: string, userId: string): Promise<OrderDetails | null> {
+    const row = await this.prisma.order.findFirst({
+      where: { id, userId },
+      select: ORDER_SELECT,
+    });
+    return row && toOrderDetails(row);
   }
 }
 
-async function insertPaidOrder(
+async function insertPendingOrder(
   tx: Prisma.TransactionClient,
-  order: NewPaidOrder,
+  order: NewPendingOrder,
 ): Promise<OrderDetails> {
   const created = await tx.order.create({
     data: {
       userId: order.userId,
       eventId: order.eventId,
-      status: OrderStatus.PAID,
+      status: OrderStatus.PENDING,
+      expiresAt: order.expiresAt,
       totalAmount: sumPrices(order.seats),
       items: {
         create: order.seats.map((s) => ({ seatId: s.id, unitPrice: s.price })),
@@ -57,7 +82,10 @@ async function insertPaidOrder(
     },
     select: ORDER_SELECT,
   });
-  const { items, ...rest } = created;
+  return toOrderDetails(created);
+}
+
+export function toOrderDetails({ items, ...rest }: OrderRow): OrderDetails {
   return {
     ...rest,
     items: items.map(({ seat, ...item }) => ({ ...item, ...seat })),
