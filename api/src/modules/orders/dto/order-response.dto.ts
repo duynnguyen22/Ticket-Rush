@@ -20,13 +20,19 @@ export class OrderResponseDto {
   /** Smallest currency unit (VND). */
   totalAmount!: number;
   currency!: string;
+  /** While PENDING: pay before this time or the hold is released. */
+  expiresAt!: string | null;
   createdAt!: string;
   items!: OrderLineResponseDto[];
 
   static from(order: OrderDetails): OrderResponseDto {
     return {
-      ...order,
+      id: order.id,
+      eventId: order.eventId,
+      status: order.status,
       totalAmount: Number(order.totalAmount),
+      currency: order.currency,
+      expiresAt: order.expiresAt?.toISOString() ?? null,
       createdAt: order.createdAt.toISOString(),
       items: order.items.map((line) => OrderLineResponseDto.from(line)),
     };

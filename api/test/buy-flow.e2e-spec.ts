@@ -105,14 +105,20 @@ describe('Catalog and naive buy flow (e2e)', () => {
     await http().post('/orders').set(as('organizer')).send(body).expect(403);
   });
 
-  it('buys seats: PAID order, seats SOLD, availability drops', async () => {
+  it('buys seats: PENDING hold, then paid -> seats SOLD, availability drops', async () => {
     const res = await http()
       .post('/orders')
       .set(as('buyer'))
       .send({ seatIds: [seats[0].id, seats[1].id] })
       .expect(201);
-    expect(res.body).toMatchObject({ status: 'PAID', totalAmount: 1500000 });
+    expect(res.body).toMatchObject({ status: 'PENDING', totalAmount: 1500000 });
+    const held = bodyOf<SeatBody[]>(
+      await http().get(`/events/${eventId}/seats`),
+    );
+    expect(held.map((s) => s.status)).toEqual(['HELD', 'HELD', 'AVAILABLE']);
 
+    const orderId = bodyOf<{ id: string }>(res).id;
+    await http().post(`/orders/${orderId}/pay`).set(as('buyer')).expect(200);
     const grid = bodyOf<SeatBody[]>(
       await http().get(`/events/${eventId}/seats`),
     );

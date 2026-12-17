@@ -86,6 +86,6 @@ describe.each(STRATEGIES)('Concurrent buyers · %s', (_name, claim) => {
     const seat = await ctx.prisma.seat.findUniqueOrThrow({
       where: { id: seatId },
     });
-    expect(seat.status).toBe('SOLD');
+    expect(seat.status).toBe('HELD');
   });
 });

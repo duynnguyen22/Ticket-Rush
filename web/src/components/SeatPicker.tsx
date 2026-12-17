@@ -21,11 +21,12 @@ export function SeatPicker({ eventId, seats }: SeatPickerProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const loginHref = `/login?next=${encodeURIComponent(`/events/${eventId}`)}`;
 
-  const { submitting, error, order, setError, resetOrder, buy } = useCheckout({
-    accessToken: session?.accessToken ?? null,
-    loginHref,
-    onClearSelection: () => setSelectedIds([]),
-  });
+  const { submitting, error, order, setError, resetOrder, buy, pay, cancel } =
+    useCheckout({
+      accessToken: session?.accessToken ?? null,
+      loginHref,
+      onClearSelection: () => setSelectedIds([]),
+    });
 
   const selectedSet = new Set(selectedIds);
   const selectedSeats = seats.filter(
@@ -48,7 +49,17 @@ export function SeatPicker({ eventId, seats }: SeatPickerProps) {
   }
 
   if (order) {
-    return <OrderConfirmation order={order} onBack={resetOrder} />;
+    return (
+      <OrderConfirmation
+        key={order.id}
+        order={order}
+        submitting={submitting}
+        error={error}
+        onPay={() => void pay()}
+        onCancel={() => void cancel()}
+        onBack={resetOrder}
+      />
+    );
   }
 
   return (

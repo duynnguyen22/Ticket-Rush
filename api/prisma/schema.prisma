@@ -70,6 +70,7 @@ model User {
   organizedEvents Event[]
   orders          Order[]
   refreshTokens   RefreshToken[]
+  idempotencyKeys IdempotencyKey[]
 
   @@map("users")
 }
@@ -137,6 +138,8 @@ model Seat {
   seatNumber String     @map("seat_number") @db.VarChar(10)
   price      BigInt
   status     SeatStatus @default(AVAILABLE)
+  // Week 6: while HELD, the hold lapses at this time; the release job then sets AVAILABLE.
+  holdExpiresAt DateTime? @map("hold_expires_at") @db.Timestamptz(3)
   createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -155,6 +158,8 @@ model Order {
   status      OrderStatus @default(PENDING)
   totalAmount BigInt      @map("total_amount") // snapshot: sum of order_items.unit_price
   currency    String      @default("VND") @db.Char(3)
+  // Week 6: a PENDING order must be paid before this time, or the release job expires it.
+  expiresAt   DateTime?   @map("expires_at") @db.Timestamptz(3)
   createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -165,10 +170,10 @@ model Order {
 
   @@index([userId], map: "idx_orders_user_id")
   @@index([eventId], map: "idx_orders_event_id")
+  @@index([status, expiresAt], map: "idx_orders_status_expires_at")
   @@map("orders")
 }
 
-/// No unique index on seat_id yet: Week 4 must be able to reproduce the oversell (fix C is Week 5).
 model OrderItem {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId   String   @map("order_id") @db.Uuid
@@ -206,4 +211,24 @@ model Payment {
   @@unique([provider, providerTransactionId], map: "uq_payments_provider_txn") // webhook dedupe (Phase 3)
   @@index([orderId], map: "idx_payments_order_id")
   @@map("payments")
+}
+
+/// Week 6: one row per (user, Idempotency-Key). Reserved before the handler runs
+/// (status_code NULL = in flight), completed with the response afterwards, so a
+/// retry replays the stored response instead of creating a second order.
+model IdempotencyKey {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  key          String    @db.VarChar(255)
+  requestHash  String    @map("request_hash") @db.Char(64) // sha256 of method + path + body
+  statusCode   Int?      @map("status_code")
+  responseBody Json?     @map("response_body")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key], map: "uq_idempotency_keys_user_key")
+  @@index([expiresAt], map: "idx_idempotency_keys_expires_at")
+  @@map("idempotency_keys")
 }

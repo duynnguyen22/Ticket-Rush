@@ -4,6 +4,22 @@
   gap: 0.75rem;
 }
 
+.hold {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #78350f;
+}
+
+.notice {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.countdown {
+  font-variant-numeric: tabular-nums;
+}
+
 .orderList {
   padding-left: 1.25rem;
   display: flex;

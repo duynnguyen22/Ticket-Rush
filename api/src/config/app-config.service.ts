@@ -38,4 +38,8 @@ export class AppConfigService {
   get buyStrategy(): BuyStrategy {
     return this.config.get('BUY_STRATEGY', { infer: true });
   }
+
+  get holdTtlSeconds(): number {
+    return this.config.get('HOLD_TTL_SECONDS', { infer: true });
+  }
 }

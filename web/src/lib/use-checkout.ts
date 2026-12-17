@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, createOrder } from "@/lib/api";
+import { ApiError, cancelOrder, createOrder, payOrder } from "@/lib/api";
 import { clearSession } from "@/lib/session";
 import type { OrderResponse } from "@/types/api";
+
+const BUY_CONFLICT_MESSAGE =
+  "One of these seats was just taken. The map has been refreshed.";
+const ORDER_CONFLICT_MESSAGE =
+  "This hold has expired or the order was already processed.";
 
 interface UseCheckoutOptions {
   accessToken: string | null;
@@ -19,6 +24,8 @@ export interface CheckoutState {
   setError: (message: string | null) => void;
   resetOrder: () => void;
   buy: (seatIds: string[]) => Promise<void>;
+  pay: () => Promise<void>;
+  cancel: () => Promise<void>;
 }
 
 type CheckoutErrorAction =
@@ -26,7 +33,15 @@ type CheckoutErrorAction =
   | { kind: "conflict"; message: string }
   | { kind: "message"; message: string };
 
-function mapCheckoutError(err: unknown): CheckoutErrorAction {
+interface PendingAttempt {
+  signature: string;
+  key: string;
+}
+
+function mapCheckoutError(
+  err: unknown,
+  conflictMessage: string,
+): CheckoutErrorAction {
   if (!(err instanceof ApiError)) {
     return {
       kind: "message",
@@ -34,10 +49,7 @@ function mapCheckoutError(err: unknown): CheckoutErrorAction {
     };
   }
   if (err.status === 409) {
-    return {
-      kind: "conflict",
-      message: "One of these seats was just taken. The map has been refreshed.",
-    };
+    return { kind: "conflict", message: conflictMessage };
   }
   if (err.status === 401) {
     return { kind: "unauthorized" };
@@ -51,6 +63,10 @@ function mapCheckoutError(err: unknown): CheckoutErrorAction {
   return { kind: "message", message: err.message };
 }
 
+function attemptSignature(seatIds: string[]): string {
+  return [...seatIds].sort().join(",");
+}
+
 export function useCheckout({
   accessToken,
   loginHref,
@@ -60,6 +76,38 @@ export function useCheckout({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState<OrderResponse | null>(null);
+  const pendingAttemptRef = useRef<PendingAttempt | null>(null);
+
+  function getIdempotencyKey(seatIds: string[]): string {
+    const signature = attemptSignature(seatIds);
+    const current = pendingAttemptRef.current;
+    if (current && current.signature === signature) {
+      return current.key;
+    }
+    const key = crypto.randomUUID();
+    pendingAttemptRef.current = { signature, key };
+    return key;
+  }
+
+  function handleError(
+    err: unknown,
+    conflictMessage: string,
+    clearSelectionOnConflict: boolean,
+  ): void {
+    const action = mapCheckoutError(err, conflictMessage);
+    if (action.kind === "unauthorized") {
+      clearSession();
+      router.push(loginHref);
+      return;
+    }
+    setError(action.message);
+    if (action.kind === "conflict") {
+      if (clearSelectionOnConflict) {
+        onClearSelection();
+      }
+      router.refresh();
+    }
+  }
 
   async function buy(seatIds: string[]): Promise<void> {
     if (!accessToken || seatIds.length === 0 || submitting) {
@@ -67,26 +115,47 @@ export function useCheckout({
     }
     setSubmitting(true);
     setError(null);
+    const idempotencyKey = getIdempotencyKey(seatIds);
     try {
-      const created = await createOrder(accessToken, seatIds);
+      const created = await createOrder(accessToken, seatIds, idempotencyKey);
+      pendingAttemptRef.current = null;
       setOrder(created);
       onClearSelection();
       router.refresh();
     } catch (err) {
-      const action = mapCheckoutError(err);
-      if (action.kind === "unauthorized") {
-        clearSession();
-        router.push(loginHref);
-      } else if (action.kind === "conflict") {
-        setError(action.message);
-        onClearSelection();
-        router.refresh();
-      } else {
-        setError(action.message);
+      if (err instanceof ApiError) {
+        pendingAttemptRef.current = null;
       }
+      handleError(err, BUY_CONFLICT_MESSAGE, true);
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function runOrderAction(
+    request: (token: string, orderId: string) => Promise<OrderResponse>,
+  ): Promise<void> {
+    if (!accessToken || !order || submitting) {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const updated = await request(accessToken, order.id);
+      setOrder(updated);
+      router.refresh();
+    } catch (err) {
+      handleError(err, ORDER_CONFLICT_MESSAGE, false);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function resetOrder(): void {
+    pendingAttemptRef.current = null;
+    setOrder(null);
+    setError(null);
+    router.refresh();
   }
 
   return {
@@ -94,7 +163,9 @@ export function useCheckout({
     error,
     order,
     setError,
-    resetOrder: () => setOrder(null),
+    resetOrder,
     buy,
+    pay: () => runOrderAction(payOrder),
+    cancel: () => runOrderAction(cancelOrder),
   };
 }

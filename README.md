@@ -42,6 +42,7 @@ Architecture Decision Records live in [`docs/adr/`](docs/adr/).
 |---|---|---|
 | [001](docs/adr/001-orm-choice.md) | Prisma 7 as the ORM; raw SQL only where locking needs it | Accepted |
 | [002](docs/adr/002-locking-strategy.md) | `SELECT … FOR UPDATE` for the seat claim, plus a partial unique index on active order items as the last line of defense | Accepted |
+| [003](docs/adr/003-holds-and-idempotency.md) | Holds on the seat row (`HELD` + expiry, 10 s release job); `Idempotency-Key` as a reserve-then-complete row | Accepted |
 
 ## Benchmarks
 
@@ -59,8 +60,10 @@ Each row: 3 runs on 2026-12-16, `BUY_STRATEGY` as named, oversold counted in the
 | `naive` + unique index · C alone | 0 / 0 / 0 | 500–679 ms | 1,389–1,754 | 0 |
 | `optimistic` + unique index | 0 / 0 / 0 | 609–759 ms | 490–1,529 | 1 (503, pool wait) |
 | **`pessimistic` + unique index (shipped)** | 0 / 0 / 0 | 485–528 ms | 1,724–1,795 | 0 |
+| `pessimistic`, Week 6 hold flow (`HELD` + expiry) | 0 / 0 / 0 | 491–537 ms (one noisy run: 1,791) | 511–1,876 | 0 |
+| `optimistic`, Week 6 hold flow | 0 / 0 / 0 | 578–981 ms | 918–1,531 | 0 |
 
-Details: [Bug: overselling](#bug-overselling) and [Fix: three ways, measured](#fix-three-ways-measured). Decision: [ADR-002](docs/adr/002-locking-strategy.md).
+Details: [Bug: overselling](#bug-overselling), [Fix: three ways, measured](#fix-three-ways-measured) and [Checkout: holds and idempotency](#checkout-holds-and-idempotency). Decisions: [ADR-002](docs/adr/002-locking-strategy.md), [ADR-003](docs/adr/003-holds-and-idempotency.md).
 
 ## How to run
 
@@ -76,7 +79,7 @@ pnpm prisma db seed                         # 3 users, 1 venue, 1 event, 500 sea
 pnpm start:dev                              # API on http://localhost:3000
 ```
 
-`BUY_STRATEGY` (default `pessimistic`) picks how `POST /orders` claims seats: `naive | pessimistic | skip_locked | optimistic` ([ADR-002](docs/adr/002-locking-strategy.md)).
+`BUY_STRATEGY` (default `pessimistic`) picks how `POST /orders` claims seats: `naive | pessimistic | skip_locked | optimistic` ([ADR-002](docs/adr/002-locking-strategy.md)). `HOLD_TTL_SECONDS` (default 600) is how long a `PENDING` order holds its seats.
 
 - API docs (Swagger): http://localhost:3000/docs (spec at `/docs-json`). Log in with `POST /auth/login`, then click **Authorize**.
 - Seed accounts: `admin@`, `organizer@`, `buyer@ticketrush.test`; password in `api/prisma/seed.ts` (or `SEED_PASSWORD`).
@@ -152,5 +155,20 @@ loadtest/run-strategies.sh 3 naive pessimistic skip_locked optimistic   # 3 runs
 ```
 
 **Study (Week 5):** PostgreSQL docs, [13.3.2 Row-Level Locks](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS) (`FOR UPDATE`, `SKIP LOCKED`), [7.8 SELECT … The Locking Clause](https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE), [11.8 Partial Indexes](https://www.postgresql.org/docs/16/indexes-partial.html); Prisma [interactive transactions](https://www.prisma.io/docs/orm/prisma-client/queries/transactions#interactive-transactions) (`maxWait`, `timeout`).
+
+## Checkout: holds and idempotency
+
+Week 6 turned the instant purchase into a real checkout ([ADR-003](docs/adr/003-holds-and-idempotency.md)):
+
+- `POST /orders` now **holds** the seats: the order is `PENDING` with `expiresAt` 10 minutes ahead, the seats are `HELD` (the grid shows them as taken). `POST /orders/:id/pay` → `PAID`, seats `SOLD`. `POST /orders/:id/cancel` → `CANCELLED`, seats back on sale. `GET /orders/:id` for the owner.
+- **Order state machine:** `PENDING → PAID | EXPIRED | CANCELLED`, nothing else. Enforced twice: in code ([`order-state.ts`](api/src/modules/orders/order-state.ts)) and in every SQL write, which is conditional on the current status, so a buyer paying and the expiry job can never both win.
+- **Expiry job:** [`hold-expiry.service.ts`](api/src/modules/orders/hold-expiry.service.ts) runs every 10 s, moves lapsed `PENDING` orders to `EXPIRED`, releases their items and frees the seats. Paying checks `expires_at` itself, so a late job can delay a seat's return but never oversell it.
+- **`Idempotency-Key`:** send any unique string per attempt on `POST /orders`. The key is reserved in `idempotency_keys` *before* the order is created, so parallel retries can't all get in: one runs, the others get 409 while it is in flight and the stored response afterwards (`Idempotent-Replayed: true`). Same key with a different body → 422. Keys live 24 h.
+
+**Proof in tests:** [`api/test/checkout.e2e-spec.ts`](api/test/checkout.e2e-spec.ts): 5 parallel identical requests → exactly 1 order; hold → pay → `SOLD`; cancel frees the seat; a lapsed hold is expired by the job and the seat is buyable again; every invalid transition is a 409.
+
+**Still true under load:** the hold flow re-ran the oversell test (table above): 0 oversells, same cost as marking `SOLD`.
+
+**Study (Week 6):** Stripe, [Idempotent requests](https://docs.stripe.com/api/idempotent_requests); IETF draft [The Idempotency-Key HTTP Header Field](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/); PostgreSQL docs, [Partial Indexes](https://www.postgresql.org/docs/16/indexes-partial.html) (why released items don't count).
 
 **Study (Week 4):** PostgreSQL docs, [13.2 Transaction Isolation](https://www.postgresql.org/docs/16/transaction-iso.html) and [13.3 Explicit Locking](https://www.postgresql.org/docs/16/explicit-locking.html); *Designing Data-Intensive Applications*, ch. 7 (lost updates, write skew).

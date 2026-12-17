@@ -16,10 +16,12 @@ export interface PurchasableSeat {
   status: SeatStatus;
 }
 
-export interface NewPaidOrder {
+/** A PENDING order whose seats are HELD until `expiresAt`. */
+export interface NewPendingOrder {
   userId: string;
   eventId: string;
   seats: PurchasableSeat[];
+  expiresAt: Date;
 }
 
 export interface OrderLine {
@@ -32,10 +34,12 @@ export interface OrderLine {
 
 export interface OrderDetails {
   id: string;
+  userId: string;
   eventId: string;
   status: OrderStatus;
   totalAmount: bigint;
   currency: string;
+  expiresAt: Date | null;
   createdAt: Date;
   items: OrderLine[];
 }

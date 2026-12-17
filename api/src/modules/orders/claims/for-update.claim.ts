@@ -20,7 +20,7 @@ interface LockedSeatRow {
 /**
  * Fix A, pessimistic: `SELECT ... FOR UPDATE` takes a row lock on each seat for
  * the rest of the transaction. A rival's SELECT on the same seat blocks until we
- * commit, then sees SOLD and gets a 409. `OF s` locks only the seat rows, not
+ * commit, then sees HELD and gets a 409. `OF s` locks only the seat rows, not
  * the joined event row, so buyers of different seats never queue behind each
  * other. `ORDER BY id` makes multi-seat orders lock in one order (no deadlocks).
  *
@@ -34,6 +34,7 @@ export class ForUpdateClaim implements SeatClaim {
   async claim(
     tx: Prisma.TransactionClient,
     seatIds: string[],
+    holdUntil: Date,
   ): Promise<PurchasableSeat[]> {
     const rows = await this.lockSeats(tx, seatIds);
     if (this.skipLocked && rows.length !== seatIds.length) throw seatTaken();
@@ -41,7 +42,7 @@ export class ForUpdateClaim implements SeatClaim {
     assertPurchasable(seats, seatIds.length);
     await tx.seat.updateMany({
       where: { id: { in: seatIds } },
-      data: { status: SeatStatus.SOLD },
+      data: { status: SeatStatus.HELD, holdExpiresAt: holdUntil },
     });
     return seats;
   }

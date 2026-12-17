@@ -17,6 +17,7 @@ describe('validateEnv', () => {
       REFRESH_TOKEN_TTL_DAYS: 7,
       COOKIE_SECURE: true,
       BUY_STRATEGY: 'pessimistic',
+      HOLD_TTL_SECONDS: 600,
     });
   });
 

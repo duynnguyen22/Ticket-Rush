@@ -7,7 +7,7 @@ import { SeatClaim } from './seat-claim';
 
 /**
  * Fix B, optimistic: no lock is held while reading. The write itself is the
- * check: `UPDATE seats SET status = 'SOLD' WHERE id IN (...) AND status =
+ * check: `UPDATE seats SET status = 'HELD' WHERE id IN (...) AND status =
  * 'AVAILABLE' RETURNING *`. Postgres applies concurrent UPDATEs to one row one
  * after another and re-checks the WHERE clause on the latest version, so only
  * the first buyer's UPDATE matches. Anyone who updated fewer rows than asked
@@ -18,10 +18,11 @@ export class ConditionalUpdateClaim implements SeatClaim {
   async claim(
     tx: Prisma.TransactionClient,
     seatIds: string[],
+    holdUntil: Date,
   ): Promise<PurchasableSeat[]> {
     const rows = await tx.seat.updateManyAndReturn({
       where: { id: { in: seatIds }, status: SeatStatus.AVAILABLE },
-      data: { status: SeatStatus.SOLD },
+      data: { status: SeatStatus.HELD, holdExpiresAt: holdUntil },
       include: { event: { select: { status: true } } },
     });
     if (rows.length !== seatIds.length) throw await explainMiss(tx, seatIds);
