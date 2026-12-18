@@ -15,6 +15,11 @@ export function useTestEnvironment(): string {
   process.env.DATABASE_URL = testUrl;
   process.env.NODE_ENV = 'test';
   process.env.JWT_ACCESS_SECRET ??= 'e2e-only-secret-'.padEnd(48, 'x');
+  process.env.PAYMENT_WEBHOOK_SECRET ??= 'e2e-webhook-'.padEnd(48, 'x');
+  process.env.TICKET_SIGNING_SECRET ??= 'e2e-ticket-'.padEnd(48, 'x');
+  process.env.MOCK_PAYMENT_DELAY_MS = '500';
+  process.env.PAYMENT_JOB_DELAY_MS = '0';
+  process.env.RUN_WORKERS = 'true';
   return testUrl;
 }
 

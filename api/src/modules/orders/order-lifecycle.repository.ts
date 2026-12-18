@@ -12,26 +12,6 @@ type ReleaseStatus = typeof OrderStatus.EXPIRED | typeof OrderStatus.CANCELLED;
 export class OrderLifecycleRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** PENDING + not expired -> PAID, seats HELD -> SOLD. False if someone else moved it first. */
-  markPaid(orderId: string, now: Date): Promise<boolean> {
-    return this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.order.updateMany({
-        where: {
-          id: orderId,
-          status: OrderStatus.PENDING,
-          expiresAt: { gt: now },
-        },
-        data: { status: OrderStatus.PAID },
-      });
-      if (count === 0) return false;
-      await tx.seat.updateMany({
-        where: { orderItems: { some: { orderId, releasedAt: null } } },
-        data: { status: SeatStatus.SOLD, holdExpiresAt: null },
-      });
-      return true;
-    });
-  }
-
   /**
    * PENDING -> EXPIRED | CANCELLED for the orders that are still PENDING; their
    * items are released (so the seat can get a new active ticket) and their seats

@@ -36,18 +36,6 @@ export class OrdersService {
     return order;
   }
 
-  async pay(buyer: AuthUser, orderId: string): Promise<OrderDetails> {
-    const order = await this.getOrder(buyer, orderId);
-    assertTransition(order.status, OrderStatus.PAID);
-    const now = new Date();
-    if (order.expiresAt && order.expiresAt <= now) {
-      throw new ConflictException('This order has expired');
-    }
-    const paid = await this.lifecycle.markPaid(orderId, now);
-    if (!paid) throw new ConflictException('This order can no longer be paid');
-    return this.getOrder(buyer, orderId);
-  }
-
   async cancel(buyer: AuthUser, orderId: string): Promise<OrderDetails> {
     const order = await this.getOrder(buyer, orderId);
     assertTransition(order.status, OrderStatus.CANCELLED);

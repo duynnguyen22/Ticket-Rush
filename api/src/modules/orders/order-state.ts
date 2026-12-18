@@ -22,3 +22,13 @@ export function assertTransition(from: OrderStatus, to: OrderStatus): void {
     throw new ConflictException(`Cannot move an order from ${from} to ${to}`);
   }
 }
+
+export function assertPayable(order: {
+  status: OrderStatus;
+  expiresAt: Date | null;
+}): void {
+  assertTransition(order.status, OrderStatus.PAID);
+  if (!order.expiresAt || order.expiresAt <= new Date()) {
+    throw new ConflictException('This order has expired');
+  }
+}
