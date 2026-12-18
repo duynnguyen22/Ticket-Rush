@@ -59,6 +59,8 @@ function createClient(): PrismaClient {
 /** Children first, so foreign keys never block a delete. */
 async function clearDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$transaction([
+    prisma.orderEventReceipt.deleteMany(),
+    prisma.outboxEvent.deleteMany(),
     prisma.payment.deleteMany(),
     prisma.orderItem.deleteMany(),
     prisma.order.deleteMany(),

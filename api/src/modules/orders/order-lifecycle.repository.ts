@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { OrderStatus, SeatStatus } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
+import { OutboxWriter } from '../outbox/outbox.writer';
 
 type ReleaseStatus = typeof OrderStatus.EXPIRED | typeof OrderStatus.CANCELLED;
 
@@ -10,7 +11,10 @@ type ReleaseStatus = typeof OrderStatus.EXPIRED | typeof OrderStatus.CANCELLED;
  */
 @Injectable()
 export class OrderLifecycleRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly outbox: OutboxWriter,
+  ) {}
 
   /** PENDING + not expired -> PAID, seats HELD -> SOLD. False if someone else moved it first. */
   markPaid(orderId: string, now: Date): Promise<boolean> {
@@ -28,6 +32,7 @@ export class OrderLifecycleRepository {
         where: { orderItems: { some: { orderId, releasedAt: null } } },
         data: { status: SeatStatus.SOLD, holdExpiresAt: null },
       });
+      await this.outbox.orderPaid(tx, orderId);
       return true;
     });
   }

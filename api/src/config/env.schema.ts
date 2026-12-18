@@ -15,6 +15,18 @@ export const envSchema = z.object({
     .default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  REDIS_URL: z.url().default('redis://localhost:6379'),
+  WAITING_ROOM_ENABLED: z.stringbool().default(false),
+  WAITING_ROOM_ADMIT_PER_MINUTE: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(1200),
+  WAITING_ROOM_TOKEN_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(120),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
