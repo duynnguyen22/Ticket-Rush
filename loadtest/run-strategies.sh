@@ -12,10 +12,21 @@ RUNS="${1:-3}"
 shift || true
 STRATEGIES=("$@")
 [ ${#STRATEGIES[@]} -eq 0 ] && STRATEGIES=(naive pessimistic skip_locked optimistic)
-BASE_URL="${BASE_URL:-http://localhost:3000}"
+export BASE_URL="${BASE_URL:-http://localhost:${PORT:-3000}}"
+export PORT="$(node -p 'new URL(process.env.BASE_URL).port || 80')"
 LABEL_PREFIX="${LABEL_PREFIX:-}"
 
 (cd api && pnpm build >/dev/null)
+
+stop_api() {
+  if [[ -n "${api_pid:-}" ]]; then
+    kill "$api_pid" 2>/dev/null || true
+    wait "$api_pid" 2>/dev/null || true
+    api_pid=""
+  fi
+}
+trap stop_api EXIT
+trap 'exit 1' INT TERM
 
 wait_for_api() {
   for _ in $(seq 1 60); do
@@ -34,13 +45,12 @@ fi
 for strategy in "${STRATEGIES[@]}"; do
   echo "#### strategy=$strategy"
   # exec: the background pid must be node itself, so `kill` frees the port.
-  (cd api && BUY_STRATEGY="$strategy" exec node dist/main >"../loadtest/.api-$strategy.log" 2>&1) &
+  (cd api && THROTTLE_ENABLED=false BUY_STRATEGY="$strategy" exec node dist/main >"../loadtest/.api-$strategy.log" 2>&1) &
   api_pid=$!
   wait_for_api
   for run in $(seq 1 "$RUNS"); do
     echo "---- run $run/$RUNS"
     loadtest/run-oversell.sh "${LABEL_PREFIX}${strategy}"
   done
-  kill "$api_pid"
-  wait "$api_pid" 2>/dev/null || true
+  stop_api
 done
