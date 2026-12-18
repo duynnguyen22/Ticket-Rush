@@ -3,7 +3,10 @@ import type {
   EventSummary,
   LoginResponse,
   OrderResponse,
+  PaymentResponse,
+  QueueStatusResponse,
   Seat,
+  TicketResponse,
 } from "@/types/api";
 
 export class ApiError extends Error {
@@ -16,6 +19,13 @@ export class ApiError extends Error {
     this.status = status;
     this.details = details;
   }
+}
+
+export function formatApiError(err: ApiError): string {
+  if (err.details && err.details.length > 0) {
+    return `${err.message}: ${err.details.join("; ")}`;
+  }
+  return err.message;
 }
 
 function getServerApiBase(): string {
@@ -79,34 +89,68 @@ export function login(email: string, password: string): Promise<LoginResponse> {
   });
 }
 
-export function createOrder(
-  accessToken: string,
-  seatIds: string[],
-  idempotencyKey: string,
-): Promise<OrderResponse> {
+export interface CreateOrderOptions {
+  accessToken: string;
+  seatIds: string[];
+  idempotencyKey: string;
+  admissionToken?: string | null;
+}
+
+function authHeaders(accessToken: string): Record<string, string> {
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
+export function createOrder({
+  accessToken,
+  seatIds,
+  idempotencyKey,
+  admissionToken,
+}: CreateOrderOptions): Promise<OrderResponse> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...authHeaders(accessToken),
+    "Idempotency-Key": idempotencyKey,
+  };
+  if (admissionToken) {
+    headers["X-Admission-Token"] = admissionToken;
+  }
   return requestJson<OrderResponse>("/api/orders", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${accessToken}`,
-      "Idempotency-Key": idempotencyKey,
-    },
+    headers,
     body: JSON.stringify({ seatIds }),
   });
 }
 
-export function payOrder(
+export function getOrder(
   accessToken: string,
   orderId: string,
 ): Promise<OrderResponse> {
   return requestJson<OrderResponse>(
-    `/api/orders/${encodeURIComponent(orderId)}/pay`,
+    `/api/orders/${encodeURIComponent(orderId)}`,
+    { headers: authHeaders(accessToken) },
+  );
+}
+
+export function createPayment(
+  accessToken: string,
+  orderId: string,
+): Promise<PaymentResponse> {
+  return requestJson<PaymentResponse>(
+    `/api/orders/${encodeURIComponent(orderId)}/payments`,
     {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
+      headers: authHeaders(accessToken),
     },
+  );
+}
+
+export function getOrderTicket(
+  accessToken: string,
+  orderId: string,
+): Promise<TicketResponse> {
+  return requestJson<TicketResponse>(
+    `/api/orders/${encodeURIComponent(orderId)}/ticket`,
+    { headers: authHeaders(accessToken) },
   );
 }
 
@@ -118,9 +162,30 @@ export function cancelOrder(
     `/api/orders/${encodeURIComponent(orderId)}/cancel`,
     {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
+      headers: authHeaders(accessToken),
     },
+  );
+}
+
+export function joinEventQueue(
+  accessToken: string,
+  eventId: string,
+): Promise<QueueStatusResponse> {
+  return requestJson<QueueStatusResponse>(
+    `/api/events/${encodeURIComponent(eventId)}/queue`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    },
+  );
+}
+
+export function getEventQueueStatus(
+  accessToken: string,
+  eventId: string,
+): Promise<QueueStatusResponse> {
+  return requestJson<QueueStatusResponse>(
+    `/api/events/${encodeURIComponent(eventId)}/queue`,
+    { headers: authHeaders(accessToken) },
   );
 }

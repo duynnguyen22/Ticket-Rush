@@ -150,3 +150,20 @@ input {
 .muted {
   color: var(--text-muted);
 }
+
+@media print {
+  html,
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
+
+  .site-header {
+    display: none;
+  }
+
+  .site-main {
+    max-width: none;
+    padding: 0;
+  }
+}

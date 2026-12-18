@@ -2,75 +2,53 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, cancelOrder, createOrder, payOrder } from "@/lib/api";
+import { ApiError, cancelOrder, createOrder, formatApiError } from "@/lib/api";
+import {
+  attemptSignature,
+  BUY_CONFLICT_MESSAGE,
+  isAdmissionError,
+  mapCheckoutError,
+  ORDER_CONFLICT_MESSAGE,
+} from "@/lib/checkout-helpers";
 import { clearSession } from "@/lib/session";
-import type { OrderResponse } from "@/types/api";
-
-const BUY_CONFLICT_MESSAGE =
-  "One of these seats was just taken. The map has been refreshed.";
-const ORDER_CONFLICT_MESSAGE =
-  "This hold has expired or the order was already processed.";
+import { usePaymentConfirmation } from "@/lib/use-payment-confirmation";
+import type { OrderResponse, UserRole } from "@/types/api";
 
 interface UseCheckoutOptions {
   accessToken: string | null;
+  userRole: UserRole | null;
+  admissionToken: string | null;
   loginHref: string;
   onClearSelection: () => void;
+  onAdmissionRequired: (reason: string) => void;
 }
 
 export interface CheckoutState {
   submitting: boolean;
+  confirmingPayment: boolean;
+  paymentTimedOut: boolean;
   error: string | null;
   order: OrderResponse | null;
   setError: (message: string | null) => void;
   resetOrder: () => void;
   buy: (seatIds: string[]) => Promise<void>;
   pay: () => Promise<void>;
+  checkPaymentStatus: () => Promise<void>;
   cancel: () => Promise<void>;
 }
-
-type CheckoutErrorAction =
-  | { kind: "unauthorized" }
-  | { kind: "conflict"; message: string }
-  | { kind: "message"; message: string };
 
 interface PendingAttempt {
   signature: string;
   key: string;
 }
 
-function mapCheckoutError(
-  err: unknown,
-  conflictMessage: string,
-): CheckoutErrorAction {
-  if (!(err instanceof ApiError)) {
-    return {
-      kind: "message",
-      message: "Could not complete your order. Please try again.",
-    };
-  }
-  if (err.status === 409) {
-    return { kind: "conflict", message: conflictMessage };
-  }
-  if (err.status === 401) {
-    return { kind: "unauthorized" };
-  }
-  if (err.status === 403) {
-    return {
-      kind: "message",
-      message: "Only buyer accounts can buy tickets.",
-    };
-  }
-  return { kind: "message", message: err.message };
-}
-
-function attemptSignature(seatIds: string[]): string {
-  return [...seatIds].sort().join(",");
-}
-
 export function useCheckout({
   accessToken,
+  userRole,
+  admissionToken,
   loginHref,
   onClearSelection,
+  onAdmissionRequired,
 }: UseCheckoutOptions): CheckoutState {
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
@@ -109,15 +87,29 @@ export function useCheckout({
     }
   }
 
+  const payment = usePaymentConfirmation({
+    accessToken,
+    onOrderSettled: setOrder,
+    onError: setError,
+    onApiError: (err, msg) => handleError(err, msg, false),
+  });
+
+  const busy = submitting || payment.starting || payment.confirmingPayment;
+
   async function buy(seatIds: string[]): Promise<void> {
-    if (!accessToken || seatIds.length === 0 || submitting) {
+    if (!accessToken || seatIds.length === 0 || busy) {
       return;
     }
     setSubmitting(true);
     setError(null);
     const idempotencyKey = getIdempotencyKey(seatIds);
     try {
-      const created = await createOrder(accessToken, seatIds, idempotencyKey);
+      const created = await createOrder({
+        accessToken,
+        seatIds,
+        idempotencyKey,
+        admissionToken,
+      });
       pendingAttemptRef.current = null;
       setOrder(created);
       onClearSelection();
@@ -125,6 +117,10 @@ export function useCheckout({
     } catch (err) {
       if (err instanceof ApiError) {
         pendingAttemptRef.current = null;
+        if (isAdmissionError(err, userRole)) {
+          onAdmissionRequired(formatApiError(err));
+          return;
+        }
       }
       handleError(err, BUY_CONFLICT_MESSAGE, true);
     } finally {
@@ -132,16 +128,28 @@ export function useCheckout({
     }
   }
 
-  async function runOrderAction(
-    request: (token: string, orderId: string) => Promise<OrderResponse>,
-  ): Promise<void> {
-    if (!accessToken || !order || submitting) {
+  async function pay(): Promise<void> {
+    if (!order || busy) {
+      return;
+    }
+    await payment.payOrder(order.id);
+  }
+
+  async function checkPaymentStatus(): Promise<void> {
+    if (!order || busy) {
+      return;
+    }
+    await payment.checkStatus(order.id);
+  }
+
+  async function cancel(): Promise<void> {
+    if (!accessToken || !order || busy) {
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      const updated = await request(accessToken, order.id);
+      const updated = await cancelOrder(accessToken, order.id);
       setOrder(updated);
       router.refresh();
     } catch (err) {
@@ -152,6 +160,7 @@ export function useCheckout({
   }
 
   function resetOrder(): void {
+    payment.reset();
     pendingAttemptRef.current = null;
     setOrder(null);
     setError(null);
@@ -159,13 +168,16 @@ export function useCheckout({
   }
 
   return {
-    submitting,
+    submitting: submitting || payment.starting,
+    confirmingPayment: payment.confirmingPayment,
+    paymentTimedOut: payment.paymentTimedOut,
     error,
     order,
     setError,
     resetOrder,
     buy,
-    pay: () => runOrderAction(payOrder),
-    cancel: () => runOrderAction(cancelOrder),
+    pay,
+    checkPaymentStatus,
+    cancel,
   };
 }
