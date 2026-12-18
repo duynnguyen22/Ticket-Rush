@@ -13,12 +13,37 @@ describe('validateEnv', () => {
       ...VALID,
       NODE_ENV: 'development',
       PORT: 4000,
+      REDIS_URL: 'redis://localhost:6379',
+      CACHE_ENABLED: true,
+      CACHE_TTL_SECONDS: 30,
+      THROTTLE_ENABLED: true,
+      THROTTLE_TTL_SECONDS: 60,
+      THROTTLE_IP_LIMIT: 600,
+      THROTTLE_USER_LIMIT: 10,
       JWT_ACCESS_TTL_SECONDS: 900,
       REFRESH_TOKEN_TTL_DAYS: 7,
       COOKIE_SECURE: true,
       BUY_STRATEGY: 'pessimistic',
       HOLD_TTL_SECONDS: 600,
     });
+  });
+
+  it('can disable cache and throttle independently and rejects invalid windows', () => {
+    const env = validateEnv({
+      ...VALID,
+      CACHE_ENABLED: 'false',
+      THROTTLE_ENABLED: 'true',
+    });
+    expect(env.CACHE_ENABLED).toBe(false);
+    expect(env.THROTTLE_ENABLED).toBe(true);
+    for (const key of [
+      'CACHE_TTL_SECONDS',
+      'THROTTLE_TTL_SECONDS',
+      'THROTTLE_IP_LIMIT',
+      'THROTTLE_USER_LIMIT',
+    ]) {
+      expect(() => validateEnv({ ...VALID, [key]: '0' })).toThrow(key);
+    }
   });
 
   it('rejects a missing DATABASE_URL', () => {

@@ -15,11 +15,15 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { SeatsModule } from './modules/seats/seats.module';
 import { UsersModule } from './modules/users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { RedisModule } from './redis/redis.module';
+import { ThrottleModule } from './throttle/throttle.module';
 
 @Module({
   imports: [
     AppConfigModule,
     PrismaModule,
+    RedisModule,
+    ThrottleModule,
     HealthModule,
     AuthModule,
     UsersModule,

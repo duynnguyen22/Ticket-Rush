@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,12 +10,16 @@ import { AuthUser } from '../../common/auth/auth-user';
 import { EventStatus, UserRole } from '../../generated/prisma/enums';
 import { CreateEventDto } from './dto/create-event.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
+import { EVENT_CACHE, type EventCache } from './event-cache';
 import { EventsRepository } from './events.repository';
 import { EventDetails } from './events.types';
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly events: EventsRepository) {}
+  constructor(
+    private readonly events: EventsRepository,
+    @Inject(EVENT_CACHE) private readonly cache: EventCache,
+  ) {}
 
   async create(actor: AuthUser, dto: CreateEventDto): Promise<EventDetails> {
     assertValidSchedule(dto.startsAt, dto.endsAt);
@@ -34,7 +39,9 @@ export class EventsService {
       dto.startsAt ?? event.startsAt,
       dto.endsAt ?? event.endsAt,
     );
-    return this.events.update(eventId, dto);
+    const updated = await this.events.update(eventId, dto);
+    await this.cache.invalidate(eventId);
+    return updated;
   }
 
   /** DRAFT -> PUBLISHED, only with at least one seat. Any other transition is rejected. */

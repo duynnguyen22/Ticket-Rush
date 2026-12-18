@@ -19,6 +19,34 @@ export class AppConfigService {
     return this.config.get('DATABASE_URL', { infer: true });
   }
 
+  get redisUrl(): string {
+    return this.config.get('REDIS_URL', { infer: true });
+  }
+
+  get cacheEnabled(): boolean {
+    return this.config.get('CACHE_ENABLED', { infer: true });
+  }
+
+  get cacheTtlSeconds(): number {
+    return this.config.get('CACHE_TTL_SECONDS', { infer: true });
+  }
+
+  get throttleEnabled(): boolean {
+    return this.config.get('THROTTLE_ENABLED', { infer: true });
+  }
+
+  get throttleTtlSeconds(): number {
+    return this.config.get('THROTTLE_TTL_SECONDS', { infer: true });
+  }
+
+  get throttleIpLimit(): number {
+    return this.config.get('THROTTLE_IP_LIMIT', { infer: true });
+  }
+
+  get throttleUserLimit(): number {
+    return this.config.get('THROTTLE_USER_LIMIT', { infer: true });
+  }
+
   get jwtAccessSecret(): string {
     return this.config.get('JWT_ACCESS_SECRET', { infer: true });
   }

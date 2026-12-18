@@ -1,0 +1,17 @@
+== Orders vs seats ==
+ order_items | seats_sold | oversold 
+-------------+------------+----------
+           2 |          2 |        0
+(1 row)
+
+== How many orders each sold seat got ==
+ orders_for_seat | seats 
+-----------------+-------
+               1 |     2
+(1 row)
+
+== Worst seats ==
+ seat | orders | distinct_buyers 
+------+--------+-----------------
+(0 rows)
+

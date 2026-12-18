@@ -35,17 +35,17 @@ export class OrderLifecycleRepository {
   /**
    * PENDING -> EXPIRED | CANCELLED for the orders that are still PENDING; their
    * items are released (so the seat can get a new active ticket) and their seats
-   * go back to AVAILABLE. Returns how many orders moved.
+   * go back to AVAILABLE. Returns one event id per moved order.
    */
-  release(orderIds: string[], to: ReleaseStatus, now: Date): Promise<number> {
+  release(orderIds: string[], to: ReleaseStatus, now: Date): Promise<string[]> {
     return this.prisma.$transaction(async (tx) => {
       const moved = await tx.order.updateManyAndReturn({
         where: { id: { in: orderIds }, status: OrderStatus.PENDING },
         data: { status: to },
-        select: { id: true },
+        select: { id: true, eventId: true },
       });
       const ids = moved.map((order) => order.id);
-      if (ids.length === 0) return 0;
+      if (ids.length === 0) return [];
       await tx.seat.updateMany({
         where: {
           status: SeatStatus.HELD,
@@ -57,7 +57,7 @@ export class OrderLifecycleRepository {
         where: { orderId: { in: ids }, releasedAt: null },
         data: { releasedAt: now },
       });
-      return ids.length;
+      return moved.map((order) => order.eventId);
     });
   }
 
@@ -65,6 +65,7 @@ export class OrderLifecycleRepository {
     const rows = await this.prisma.order.findMany({
       where: { status: OrderStatus.PENDING, expiresAt: { lte: now } },
       select: { id: true },
+      orderBy: { expiresAt: 'asc' },
       take: limit,
     });
     return rows.map((row) => row.id);

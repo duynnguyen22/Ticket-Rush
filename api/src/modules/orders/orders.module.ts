@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { EventsModule } from '../events/events.module';
 import { IdempotencyModule } from '../idempotency/idempotency.module';
 import { seatClaimProvider } from './claims/seat-claim.provider';
 import { HoldExpiryService } from './hold-expiry.service';
@@ -8,7 +9,7 @@ import { OrdersRepository } from './orders.repository';
 import { OrdersService } from './orders.service';
 
 @Module({
-  imports: [IdempotencyModule],
+  imports: [EventsModule, IdempotencyModule],
   controllers: [OrdersController],
   providers: [
     OrdersService,
