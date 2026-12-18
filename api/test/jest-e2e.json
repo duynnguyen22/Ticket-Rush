@@ -7,5 +7,6 @@
     "^.+\\.(t|j)s$": "ts-jest"
   },
   "setupFiles": ["<rootDir>/setup-env.ts"],
+  "setupFilesAfterEnv": ["<rootDir>/cleanup-queues.ts"],
   "globalSetup": "<rootDir>/global-setup.ts"
 }

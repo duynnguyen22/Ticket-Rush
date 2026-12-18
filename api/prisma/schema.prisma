@@ -13,49 +13,6 @@ datasource db {
   provider = "postgresql"
 }
 
-// ---------- Enums ----------
-
-enum UserRole {
-  ADMIN
-  ORGANIZER
-  BUYER
-
-  @@map("user_role")
-}
-
-enum EventStatus {
-  DRAFT
-  PUBLISHED
-  CANCELLED
-
-  @@map("event_status")
-}
-
-enum SeatStatus {
-  AVAILABLE
-  HELD // used from Week 6 (10-minute holds)
-  SOLD
-
-  @@map("seat_status")
-}
-
-enum OrderStatus {
-  PENDING
-  PAID
-  EXPIRED
-  CANCELLED
-
-  @@map("order_status")
-}
-
-enum PaymentStatus {
-  PENDING
-  SUCCEEDED
-  FAILED
-
-  @@map("payment_status")
-}
-
 // ---------- Models ----------
 
 model User {
@@ -199,6 +156,8 @@ model Payment {
   orderId               String        @map("order_id") @db.Uuid // one order, many attempts
   provider              String        @db.VarChar(30) // mock | stripe | vnpay
   providerTransactionId String?       @map("provider_transaction_id") @db.VarChar(100)
+  providerEventId       String?       @unique @map("provider_event_id") @db.VarChar(100)
+  needsReview           Boolean       @default(false) @map("needs_review")
   amount                BigInt
   currency              String        @default("VND") @db.Char(3)
   status                PaymentStatus @default(PENDING)
@@ -208,7 +167,7 @@ model Payment {
 
   order Order @relation(fields: [orderId], references: [id])
 
-  @@unique([provider, providerTransactionId], map: "uq_payments_provider_txn") // webhook dedupe (Phase 3)
+  @@unique([provider, providerTransactionId], map: "uq_payments_provider_txn")
   @@index([orderId], map: "idx_payments_order_id")
   @@map("payments")
 }

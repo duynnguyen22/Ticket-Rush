@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { confirmed, initiate, listenForPayments } from './payment-helpers';
 import { EventStatus, UserRole } from '../src/generated/prisma/enums';
 import {
   bodyOf,
@@ -63,6 +64,7 @@ describe('Catalog and naive buy flow (e2e)', () => {
 
   beforeAll(async () => {
     ctx = await createTestApp();
+    await listenForPayments(ctx);
     await resetDatabase(ctx.prisma);
     const organizerId = await createUser(
       ctx.prisma,
@@ -118,7 +120,16 @@ describe('Catalog and naive buy flow (e2e)', () => {
     expect(held.map((s) => s.status)).toEqual(['HELD', 'HELD', 'AVAILABLE']);
 
     const orderId = bodyOf<{ id: string }>(res).id;
-    await http().post(`/orders/${orderId}/pay`).set(as('buyer')).expect(200);
+    await http()
+      .post(`/orders/${orderId}/payments`)
+      .set(as('rival'))
+      .expect(404);
+    await http()
+      .post(`/orders/${orderId}/payments`)
+      .set(as('organizer'))
+      .expect(403);
+    await confirmed(ctx, await initiate(ctx, orderId, tokens.buyer));
+    await http().get(`/orders/${orderId}/ticket`).set(as('rival')).expect(404);
     const grid = bodyOf<SeatBody[]>(
       await http().get(`/events/${eventId}/seats`),
     );

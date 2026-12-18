@@ -14,6 +14,7 @@ import { HealthModule } from './modules/health/health.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { SeatsModule } from './modules/seats/seats.module';
 import { UsersModule } from './modules/users/users.module';
+import { PaymentsModule } from './modules/payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { ThrottleModule } from './throttle/throttle.module';
@@ -24,6 +25,7 @@ import { ThrottleModule } from './throttle/throttle.module';
     PrismaModule,
     RedisModule,
     ThrottleModule,
+    PaymentsModule,
     HealthModule,
     AuthModule,
     UsersModule,

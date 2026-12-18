@@ -2,6 +2,8 @@ import { validateEnv } from './env.schema';
 
 const VALID = {
   DATABASE_URL: 'postgresql://user:pass@localhost:5433/db',
+  TICKET_SIGNING_SECRET: 't'.repeat(32),
+  PAYMENT_WEBHOOK_SECRET: 'y'.repeat(32),
   JWT_ACCESS_SECRET: 'x'.repeat(32),
 };
 
@@ -20,6 +22,9 @@ describe('validateEnv', () => {
       THROTTLE_TTL_SECONDS: 60,
       THROTTLE_IP_LIMIT: 600,
       THROTTLE_USER_LIMIT: 10,
+      RUN_WORKERS: true,
+      MOCK_PAYMENT_DELAY_MS: 750,
+      PAYMENT_JOB_DELAY_MS: 0,
       JWT_ACCESS_TTL_SECONDS: 900,
       REFRESH_TOKEN_TTL_DAYS: 7,
       COOKIE_SECURE: true,
@@ -62,6 +67,12 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...VALID, JWT_ACCESS_SECRET: 'short' })).toThrow(
       /JWT_ACCESS_SECRET/,
     );
+  });
+
+  it('rejects a short webhook secret', () => {
+    expect(() =>
+      validateEnv({ ...VALID, PAYMENT_WEBHOOK_SECRET: 'short' }),
+    ).toThrow(/PAYMENT_WEBHOOK_SECRET/);
   });
 
   it('rejects an unknown NODE_ENV', () => {

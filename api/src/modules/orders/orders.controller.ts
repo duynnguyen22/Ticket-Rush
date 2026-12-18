@@ -53,16 +53,6 @@ export class OrdersController {
     return OrderResponseDto.from(await this.ordersService.getOrder(buyer, id));
   }
 
-  /** PENDING -> PAID; the held seats become SOLD. (Real payments arrive in Week 8.) */
-  @Post(':id/pay')
-  @HttpCode(HttpStatus.OK)
-  async pay(
-    @CurrentUser() buyer: AuthUser,
-    @Param('id', ParseUUIDPipe) id: string,
-  ): Promise<OrderResponseDto> {
-    return OrderResponseDto.from(await this.ordersService.pay(buyer, id));
-  }
-
   /** PENDING -> CANCELLED; the held seats go back on sale. */
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)

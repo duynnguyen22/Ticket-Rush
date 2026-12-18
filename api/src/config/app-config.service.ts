@@ -47,6 +47,26 @@ export class AppConfigService {
     return this.config.get('THROTTLE_USER_LIMIT', { infer: true });
   }
 
+  get runWorkers(): boolean {
+    return this.config.get('RUN_WORKERS', { infer: true });
+  }
+
+  get paymentWebhookSecret(): string {
+    return this.config.get('PAYMENT_WEBHOOK_SECRET', { infer: true });
+  }
+
+  get ticketSigningSecret(): string {
+    return this.config.get('TICKET_SIGNING_SECRET', { infer: true });
+  }
+
+  get mockPaymentDelayMs(): number {
+    return this.config.get('MOCK_PAYMENT_DELAY_MS', { infer: true });
+  }
+
+  get paymentJobDelayMs(): number {
+    return this.config.get('PAYMENT_JOB_DELAY_MS', { infer: true });
+  }
+
   get jwtAccessSecret(): string {
     return this.config.get('JWT_ACCESS_SECRET', { infer: true });
   }
