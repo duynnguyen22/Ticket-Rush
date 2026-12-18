@@ -33,7 +33,9 @@ export async function createTestApp(
     builder = builder.overrideProvider(token).useValue(overrides[token]);
   }
   const moduleRef = await builder.compile();
-  const app = moduleRef.createNestApplication<INestApplication<App>>();
+  const app = moduleRef.createNestApplication<INestApplication<App>>({
+    rawBody: true,
+  });
   setupSwagger(app);
   await app.init();
   return { app, prisma: app.get(PrismaService) };
@@ -41,7 +43,7 @@ export async function createTestApp(
 
 export async function resetDatabase(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE refresh_tokens, payments, order_items, orders, seats, events, venues, users CASCADE',
+    'TRUNCATE order_event_receipts, outbox_events, refresh_tokens, payments, order_items, orders, seats, events, venues, users CASCADE',
   );
 }
 

@@ -1,14 +1,8 @@
 import request from 'supertest';
-import { EventStatus, UserRole } from '../src/generated/prisma/enums';
+import { confirmed, initiate, listenForPayments } from './payment-helpers';
+import { seedCheckout } from './checkout-fixture';
 import { HoldExpiryService } from '../src/modules/orders/hold-expiry.service';
-import {
-  bodyOf,
-  createTestApp,
-  createUser,
-  loginAs,
-  resetDatabase,
-  TestContext,
-} from './helpers';
+import { bodyOf, createTestApp, TestContext } from './helpers';
 
 interface OrderBody {
   id: string;
@@ -33,38 +27,8 @@ describe('Checkout: holds, state machine, idempotency (e2e)', () => {
 
   beforeAll(async () => {
     ctx = await createTestApp();
-    await resetDatabase(ctx.prisma);
-    const organizerId = await createUser(
-      ctx.prisma,
-      'organizer@e2e.test',
-      UserRole.ORGANIZER,
-    );
-    await createUser(ctx.prisma, 'buyer@e2e.test', UserRole.BUYER);
-    const venue = await ctx.prisma.venue.create({
-      data: { name: 'E2E Hall', address: '1 Test St', city: 'HCMC' },
-    });
-    const startsAt = new Date(Date.now() + 10 * 24 * 3600 * 1000);
-    const event = await ctx.prisma.event.create({
-      data: {
-        title: 'Checkout event',
-        status: EventStatus.PUBLISHED,
-        venueId: venue.id,
-        organizerId,
-        startsAt,
-        endsAt: new Date(startsAt.getTime() + 3600_000),
-        seats: {
-          create: ['1', '2', '3', '4', '5', '6'].map((seatNumber) => ({
-            section: 'A',
-            rowLabel: '1',
-            seatNumber,
-            price: 100_000n,
-          })),
-        },
-      },
-      include: { seats: { orderBy: { seatNumber: 'asc' } } },
-    });
-    seatIds = event.seats.map((seat) => seat.id);
-    token = await loginAs(ctx, 'buyer@e2e.test');
+    await listenForPayments(ctx);
+    ({ token, seatIds } = await seedCheckout(ctx));
   });
 
   afterAll(() => ctx.app.close());
@@ -85,12 +49,22 @@ describe('Checkout: holds, state machine, idempotency (e2e)', () => {
     expect(ttlMs).toBeLessThanOrEqual(10 * 60_000);
     expect(await seatStatus(seatIds[0])).toBe('HELD');
 
-    const paid = await http().post(`/orders/${order.id}/pay`).set(auth());
-    expect(paid.status).toBe(200);
+    await http().get(`/orders/${order.id}/ticket`).set(auth()).expect(409);
+    const id = await initiate(ctx, order.id, token);
+    await confirmed(ctx, id);
+    const paid = await http()
+      .get(`/orders/${order.id}`)
+      .set(auth())
+      .expect(200);
     expect(bodyOf<OrderBody>(paid).status).toBe('PAID');
     expect(await seatStatus(seatIds[0])).toBe('SOLD');
 
-    await http().post(`/orders/${order.id}/pay`).set(auth()).expect(409);
+    await http().post(`/orders/${order.id}/payments`).set(auth()).expect(409);
+    expect(
+      await ctx.prisma.outboxEvent.count({
+        where: { aggregateId: order.id, type: 'OrderPaid' },
+      }),
+    ).toBe(1);
     await http().post(`/orders/${order.id}/cancel`).set(auth()).expect(409);
   });
 
@@ -105,7 +79,7 @@ describe('Checkout: holds, state machine, idempotency (e2e)', () => {
       .expect(200);
     expect(bodyOf<OrderBody>(cancelled).status).toBe('CANCELLED');
     expect(await seatStatus(seatIds[1])).toBe('AVAILABLE');
-    await http().post(`/orders/${order.id}/pay`).set(auth()).expect(409);
+    await http().post(`/orders/${order.id}/payments`).set(auth()).expect(409);
     await createOrder([seatIds[1]]).expect(201);
   });
 
@@ -117,7 +91,7 @@ describe('Checkout: holds, state machine, idempotency (e2e)', () => {
       where: { id: order.id },
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
-    await http().post(`/orders/${order.id}/pay`).set(auth()).expect(409);
+    await http().post(`/orders/${order.id}/payments`).set(auth()).expect(409);
 
     await ctx.app.get(HoldExpiryService).tick();
     const expired = bodyOf<OrderBody>(

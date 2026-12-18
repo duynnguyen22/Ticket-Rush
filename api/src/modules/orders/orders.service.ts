@@ -1,11 +1,13 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { AuthUser } from '../../common/auth/auth-user';
-import { AppConfigService } from '../../config/app-config.service';
 import { OrderStatus } from '../../generated/prisma/enums';
+import { EVENT_CACHE, type EventCache } from '../events/event-cache';
+import { AdmissionService } from '../waiting-room/admission.service';
 import { OrderLifecycleRepository } from './order-lifecycle.repository';
 import { assertTransition } from './order-state';
 import { OrdersRepository } from './orders.repository';
@@ -21,13 +23,20 @@ import { OrderDetails } from './orders.types';
 export class OrdersService {
   constructor(
     private readonly orders: OrdersRepository,
+    private readonly admission: AdmissionService,
     private readonly lifecycle: OrderLifecycleRepository,
-    private readonly config: AppConfigService,
+    @Inject(EVENT_CACHE) private readonly cache: EventCache,
   ) {}
 
-  placeOrder(buyer: AuthUser, seatIds: string[]): Promise<OrderDetails> {
-    const holdUntil = new Date(Date.now() + this.config.holdTtlSeconds * 1000);
-    return this.orders.hold({ userId: buyer.id, seatIds, holdUntil });
+  async placeOrder(
+    buyer: AuthUser,
+    seatIds: string[],
+    token?: string,
+  ): Promise<OrderDetails> {
+    await this.admission.consume(token, buyer.id, seatIds);
+    const order = await this.orders.hold({ userId: buyer.id, seatIds });
+    await this.cache.invalidate(order.eventId);
+    return order;
   }
 
   async getOrder(buyer: AuthUser, orderId: string): Promise<OrderDetails> {
@@ -36,22 +45,10 @@ export class OrdersService {
     return order;
   }
 
-  async pay(buyer: AuthUser, orderId: string): Promise<OrderDetails> {
-    const order = await this.getOrder(buyer, orderId);
-    assertTransition(order.status, OrderStatus.PAID);
-    const now = new Date();
-    if (order.expiresAt && order.expiresAt <= now) {
-      throw new ConflictException('This order has expired');
-    }
-    const paid = await this.lifecycle.markPaid(orderId, now);
-    if (!paid) throw new ConflictException('This order can no longer be paid');
-    return this.getOrder(buyer, orderId);
-  }
-
   async cancel(buyer: AuthUser, orderId: string): Promise<OrderDetails> {
     const order = await this.getOrder(buyer, orderId);
     assertTransition(order.status, OrderStatus.CANCELLED);
-    const moved = await this.lifecycle.release(
+    const moved = await this.release(
       [orderId],
       OrderStatus.CANCELLED,
       new Date(),
@@ -66,6 +63,18 @@ export class OrdersService {
   async releaseExpiredHolds(now = new Date()): Promise<number> {
     const ids = await this.lifecycle.findExpiredPendingIds(now);
     if (ids.length === 0) return 0;
-    return this.lifecycle.release(ids, OrderStatus.EXPIRED, now);
+    return this.release(ids, OrderStatus.EXPIRED, now);
+  }
+
+  private async release(
+    ids: string[],
+    status: 'CANCELLED' | 'EXPIRED',
+    now: Date,
+  ): Promise<number> {
+    const eventIds = await this.lifecycle.release(ids, status, now);
+    await Promise.all(
+      [...new Set(eventIds)].map((id) => this.cache.invalidate(id)),
+    );
+    return eventIds.length;
   }
 }

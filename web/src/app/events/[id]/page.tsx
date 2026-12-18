@@ -7,12 +7,19 @@ import { SeatPicker } from "@/components/SeatPicker";
 import type { EventSummary, Seat } from "@/types/api";
 import styles from "./page.module.css";
 
+function isQueueFlagEnabled(raw: string | string[] | undefined): boolean {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value === "1" || value === "true";
+}
+
 async function EventDetail({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ queue?: string | string[] }>;
 }) {
-  const { id } = await params;
+  const [{ id }, query] = await Promise.all([params, searchParams]);
 
   let event: EventSummary;
   let seats: Seat[];
@@ -29,6 +36,11 @@ async function EventDetail({
     );
   }
 
+  const queueMode =
+    event.waitingRoomEnabled ??
+    (isQueueFlagEnabled(query.queue) ||
+      process.env.NEXT_PUBLIC_WAITING_ROOM_ENABLED === "true");
+
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -42,19 +54,21 @@ async function EventDetail({
         </p>
         {event.description ? <p>{event.description}</p> : null}
       </header>
-      <SeatPicker eventId={event.id} seats={seats} />
+      <SeatPicker eventId={event.id} seats={seats} queueMode={queueMode} />
     </div>
   );
 }
 
 export default function EventPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ queue?: string | string[] }>;
 }) {
   return (
     <Suspense fallback={<p className="muted">Loading event and seats...</p>}>
-      <EventDetail params={params} />
+      <EventDetail params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

@@ -2,6 +2,7 @@ node_modules/
 dist/
 api/src/generated/
 coverage/
+api/tmp/outbox-mail/
 .next/
 .env
 .env.*

@@ -1,0 +1,5 @@
+$ nest build
+Created order ba4ac146-5972-4841-8d7b-a4b0af25dbd3 and payment a2b9eef7-6ce3-4a64-96c2-7086b94358ac
+SIGKILL during payment-confirmation. Order still PENDING.
+Restarted worker reclaimed the stalled job after 62s.
+PASS: PAID transitions=1, SUCCEEDED payments=1, SOLD seats=1, published OrderPaid with receipt=1, matching QR emails=1

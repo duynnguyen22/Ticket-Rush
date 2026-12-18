@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { AppConfigService } from '../../config/app-config.service';
 import { Prisma } from '../../generated/prisma/client';
 import { OrderStatus } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -30,13 +31,13 @@ type OrderRow = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
 export interface HoldRequest {
   userId: string;
   seatIds: string[];
-  holdUntil: Date;
 }
 
 @Injectable()
 export class OrdersRepository {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly config: AppConfigService,
     @Inject(SEAT_CLAIM) private readonly seatClaim: SeatClaim,
   ) {}
 
@@ -44,8 +45,15 @@ export class OrdersRepository {
    * One transaction: claim the seats (the strategy decides how), then insert a
    * PENDING order that holds them. If the claim throws, nothing is written.
    */
-  hold({ userId, seatIds, holdUntil }: HoldRequest): Promise<OrderDetails> {
+  hold({ userId, seatIds }: HoldRequest): Promise<OrderDetails> {
+    // Admitted buyers have already waited in line. Allow a bounded pool wait (ADR-006).
+    const options = this.config.waitingRoomEnabled
+      ? { maxWait: 5000 }
+      : undefined;
     return this.prisma.$transaction(async (tx) => {
+      const holdUntil = new Date(
+        Date.now() + this.config.holdTtlSeconds * 1000,
+      );
       const seats = await this.seatClaim.claim(tx, seatIds, holdUntil);
       return insertPendingOrder(tx, {
         userId,
@@ -53,7 +61,7 @@ export class OrdersRepository {
         seats,
         expiresAt: holdUntil,
       });
-    });
+    }, options);
   }
 
   async findOwned(id: string, userId: string): Promise<OrderDetails | null> {

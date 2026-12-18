@@ -19,6 +19,66 @@ export class AppConfigService {
     return this.config.get('DATABASE_URL', { infer: true });
   }
 
+  get redisUrl(): string {
+    return this.config.get('REDIS_URL', { infer: true });
+  }
+
+  get cacheEnabled(): boolean {
+    return this.config.get('CACHE_ENABLED', { infer: true });
+  }
+
+  get cacheTtlSeconds(): number {
+    return this.config.get('CACHE_TTL_SECONDS', { infer: true });
+  }
+
+  get throttleEnabled(): boolean {
+    return this.config.get('THROTTLE_ENABLED', { infer: true });
+  }
+
+  get throttleTtlSeconds(): number {
+    return this.config.get('THROTTLE_TTL_SECONDS', { infer: true });
+  }
+
+  get throttleIpLimit(): number {
+    return this.config.get('THROTTLE_IP_LIMIT', { infer: true });
+  }
+
+  get throttleUserLimit(): number {
+    return this.config.get('THROTTLE_USER_LIMIT', { infer: true });
+  }
+
+  get runWorkers(): boolean {
+    return this.config.get('RUN_WORKERS', { infer: true });
+  }
+
+  get paymentWebhookSecret(): string {
+    return this.config.get('PAYMENT_WEBHOOK_SECRET', { infer: true });
+  }
+
+  get ticketSigningSecret(): string {
+    return this.config.get('TICKET_SIGNING_SECRET', { infer: true });
+  }
+
+  get mockPaymentDelayMs(): number {
+    return this.config.get('MOCK_PAYMENT_DELAY_MS', { infer: true });
+  }
+
+  get paymentJobDelayMs(): number {
+    return this.config.get('PAYMENT_JOB_DELAY_MS', { infer: true });
+  }
+
+  get waitingRoomEnabled(): boolean {
+    return this.config.get('WAITING_ROOM_ENABLED', { infer: true });
+  }
+
+  get waitingRoomAdmitPerMinute(): number {
+    return this.config.get('WAITING_ROOM_ADMIT_PER_MINUTE', { infer: true });
+  }
+
+  get waitingRoomTokenTtlSeconds(): number {
+    return this.config.get('WAITING_ROOM_TOKEN_TTL_SECONDS', { infer: true });
+  }
+
   get jwtAccessSecret(): string {
     return this.config.get('JWT_ACCESS_SECRET', { infer: true });
   }

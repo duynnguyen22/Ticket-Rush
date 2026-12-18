@@ -8,12 +8,14 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Headers,
   UseInterceptors,
 } from '@nestjs/common';
 import type { AuthUser } from '../../common/auth/auth-user';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../generated/prisma/enums';
+import { ADMISSION_HEADER } from '../waiting-room/admission.service';
 import {
   IDEMPOTENCY_HEADER,
   IdempotencyInterceptor,
@@ -30,6 +32,11 @@ export class OrdersController {
 
   /** Holds the seats for 10 minutes as a PENDING order. */
   @Post()
+  @ApiHeader({
+    name: ADMISSION_HEADER,
+    required: false,
+    description: 'Required when the waiting room is enabled.',
+  })
   @UseInterceptors(IdempotencyInterceptor)
   @ApiHeader({
     name: IDEMPOTENCY_HEADER,
@@ -40,8 +47,13 @@ export class OrdersController {
   async create(
     @CurrentUser() buyer: AuthUser,
     @Body() dto: CreateOrderDto,
+    @Headers(ADMISSION_HEADER) token?: string,
   ): Promise<OrderResponseDto> {
-    const order = await this.ordersService.placeOrder(buyer, dto.seatIds);
+    const order = await this.ordersService.placeOrder(
+      buyer,
+      dto.seatIds,
+      token,
+    );
     return OrderResponseDto.from(order);
   }
 
@@ -51,16 +63,6 @@ export class OrdersController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<OrderResponseDto> {
     return OrderResponseDto.from(await this.ordersService.getOrder(buyer, id));
-  }
-
-  /** PENDING -> PAID; the held seats become SOLD. (Real payments arrive in Week 8.) */
-  @Post(':id/pay')
-  @HttpCode(HttpStatus.OK)
-  async pay(
-    @CurrentUser() buyer: AuthUser,
-    @Param('id', ParseUUIDPipe) id: string,
-  ): Promise<OrderResponseDto> {
-    return OrderResponseDto.from(await this.ordersService.pay(buyer, id));
   }
 
   /** PENDING -> CANCELLED; the held seats go back on sale. */

@@ -4,6 +4,10 @@ import { JwtModule } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { AppConfigService } from '../../config/app-config.service';
+import {
+  IpThrottleGuard,
+  UserThrottleGuard,
+} from '../../throttle/throttle.module';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -33,9 +37,10 @@ import { TokenService } from './token.service';
     TokenService,
     RefreshTokensRepository,
     { provide: PASSWORD_HASHER, useClass: BcryptPasswordHasher },
-    // Order matters: authenticate first, then check the role.
+    { provide: APP_GUARD, useClass: IpThrottleGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: UserThrottleGuard },
   ],
 })
 export class AuthModule {}

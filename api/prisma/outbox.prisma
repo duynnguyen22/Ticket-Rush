@@ -1,0 +1,21 @@
+model OutboxEvent {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id") @db.Uuid
+  type          String
+  payload       Json      @db.JsonB
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(3)
+  attempts      Int       @default(0)
+
+  // Partial index on unpublished rows lives in the migration.
+  @@index([aggregateType, aggregateId], map: "idx_outbox_aggregate")
+  @@map("outbox_events")
+}
+
+model OrderEventReceipt {
+  eventId    String   @id @map("event_id") @db.Uuid
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  @@map("order_event_receipts")
+}

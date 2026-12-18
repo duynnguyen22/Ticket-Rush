@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
+import { formatCountdown, useCountdown } from "@/lib/countdown";
 import { formatHoldTime, formatVnd } from "@/lib/format";
 import type { OrderItem, OrderResponse } from "@/types/api";
 import styles from "./OrderConfirmation.module.css";
@@ -9,50 +9,13 @@ import styles from "./OrderConfirmation.module.css";
 interface OrderConfirmationProps {
   order: OrderResponse;
   submitting: boolean;
+  confirmingPayment: boolean;
+  paymentTimedOut: boolean;
   error: string | null;
   onPay: () => void;
+  onCheckStatus: () => void;
   onCancel: () => void;
   onBack: () => void;
-}
-
-function getRemainingMs(expiresAt: string | null): number {
-  if (!expiresAt) {
-    return 0;
-  }
-  const target = new Date(expiresAt).getTime();
-  if (Number.isNaN(target)) {
-    return 0;
-  }
-  return Math.max(0, target - Date.now());
-}
-
-function formatCountdown(ms: number): string {
-  const totalSeconds = Math.ceil(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-}
-
-function useCountdown(expiresAt: string | null): number {
-  const [remainingMs, setRemainingMs] = useState(() =>
-    getRemainingMs(expiresAt),
-  );
-
-  useEffect(() => {
-    if (!expiresAt) {
-      return;
-    }
-    const id = window.setInterval(() => {
-      const next = getRemainingMs(expiresAt);
-      setRemainingMs(next);
-      if (next <= 0) {
-        window.clearInterval(id);
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [expiresAt]);
-
-  return remainingMs;
 }
 
 function OrderItemsList({ items }: { items: OrderItem[] }) {
@@ -96,14 +59,18 @@ function OrderNotice({
 export function OrderConfirmation({
   order,
   submitting,
+  confirmingPayment,
+  paymentTimedOut,
   error,
   onPay,
+  onCheckStatus,
   onCancel,
   onBack,
 }: OrderConfirmationProps) {
   const remainingMs = useCountdown(
     order.status === "PENDING" ? order.expiresAt : null,
   );
+  const busy = submitting || confirmingPayment;
 
   if (order.status === "CANCELLED") {
     return (
@@ -115,7 +82,10 @@ export function OrderConfirmation({
     );
   }
 
-  if (order.status === "EXPIRED" || (order.status === "PENDING" && remainingMs <= 0)) {
+  if (
+    order.status === "EXPIRED" ||
+    (order.status === "PENDING" && !confirmingPayment && remainingMs <= 0)
+  ) {
     return (
       <OrderNotice
         title="Hold expired"
@@ -143,24 +113,48 @@ export function OrderConfirmation({
         <p className={styles.orderTotal}>
           Total: <strong>{formatVnd(order.totalAmount)}</strong>
         </p>
+
+        {confirmingPayment ? (
+          <div className={styles.confirmingBox} aria-live="polite">
+            <span className={styles.spinner} aria-hidden="true" />
+            <span>Confirming payment&hellip;</span>
+          </div>
+        ) : null}
+
         {error ? (
           <div className="alert alert-error" role="alert">
             {error}
           </div>
         ) : null}
+
         <div className={styles.confirmationActions}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={submitting}
-            onClick={onPay}
-          >
-            {submitting ? "Processing..." : "Pay now"}
-          </button>
+          {paymentTimedOut ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={onCheckStatus}
+            >
+              Check payment status
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={onPay}
+            >
+              {confirmingPayment
+                ? "Confirming payment..."
+                : submitting
+                  ? "Starting payment..."
+                  : "Pay now"}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={submitting}
+            disabled={busy}
             onClick={onCancel}
           >
             Cancel hold
@@ -170,6 +164,7 @@ export function OrderConfirmation({
     );
   }
 
+  const ticketHref = `/orders/${encodeURIComponent(order.id)}/ticket`;
   return (
     <div className={`alert alert-success ${styles.confirmation}`} role="status">
       <h2>Order confirmed ({order.status})</h2>
@@ -181,12 +176,12 @@ export function OrderConfirmation({
         Total paid: <strong>{formatVnd(order.totalAmount)}</strong>
       </p>
       <div className={styles.confirmationActions}>
+        <Link href={ticketHref} className="btn btn-primary">
+          View e-ticket
+        </Link>
         <button type="button" className="btn btn-secondary" onClick={onBack}>
           Back to seat map
         </button>
-        <Link href="/" className="btn btn-primary">
-          Browse more events
-        </Link>
       </div>
     </div>
   );

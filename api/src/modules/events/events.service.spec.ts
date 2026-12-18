@@ -66,7 +66,10 @@ describe('EventsService', () => {
 
   beforeEach(async () => {
     repo = new FakeEventsRepository();
-    service = new EventsService(repo as unknown as EventsRepository);
+    service = new EventsService(repo as unknown as EventsRepository, {
+      remember: jest.fn(),
+      invalidate: jest.fn(),
+    });
     eventId = (await service.create(owner, DRAFT)).id;
   });
 

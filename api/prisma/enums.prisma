@@ -1,0 +1,42 @@
+// ---------- Enums ----------
+
+enum UserRole {
+  ADMIN
+  ORGANIZER
+  BUYER
+
+  @@map("user_role")
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+
+  @@map("event_status")
+}
+
+enum SeatStatus {
+  AVAILABLE
+  HELD // used from Week 6 (10-minute holds)
+  SOLD
+
+  @@map("seat_status")
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  EXPIRED
+  CANCELLED
+
+  @@map("order_status")
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+
+  @@map("payment_status")
+}
