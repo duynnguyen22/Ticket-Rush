@@ -27,6 +27,17 @@ export const envSchema = z.object({
   TICKET_SIGNING_SECRET: z.string().min(32),
   MOCK_PAYMENT_DELAY_MS: z.coerce.number().int().nonnegative().default(750),
   PAYMENT_JOB_DELAY_MS: z.coerce.number().int().nonnegative().default(0),
+  WAITING_ROOM_ENABLED: z.stringbool().default(false),
+  WAITING_ROOM_ADMIT_PER_MINUTE: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(1200),
+  WAITING_ROOM_TOKEN_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(120),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),

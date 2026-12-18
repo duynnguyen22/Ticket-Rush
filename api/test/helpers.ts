@@ -43,7 +43,7 @@ export async function createTestApp(
 
 export async function resetDatabase(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE refresh_tokens, payments, order_items, orders, seats, events, venues, users CASCADE',
+    'TRUNCATE order_event_receipts, outbox_events, refresh_tokens, payments, order_items, orders, seats, events, venues, users CASCADE',
   );
 }
 

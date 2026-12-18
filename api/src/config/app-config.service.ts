@@ -67,6 +67,18 @@ export class AppConfigService {
     return this.config.get('PAYMENT_JOB_DELAY_MS', { infer: true });
   }
 
+  get waitingRoomEnabled(): boolean {
+    return this.config.get('WAITING_ROOM_ENABLED', { infer: true });
+  }
+
+  get waitingRoomAdmitPerMinute(): number {
+    return this.config.get('WAITING_ROOM_ADMIT_PER_MINUTE', { infer: true });
+  }
+
+  get waitingRoomTokenTtlSeconds(): number {
+    return this.config.get('WAITING_ROOM_TOKEN_TTL_SECONDS', { infer: true });
+  }
+
   get jwtAccessSecret(): string {
     return this.config.get('JWT_ACCESS_SECRET', { infer: true });
   }

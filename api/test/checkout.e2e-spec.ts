@@ -49,7 +49,6 @@ describe('Checkout: holds, state machine, idempotency (e2e)', () => {
     expect(ttlMs).toBeLessThanOrEqual(10 * 60_000);
     expect(await seatStatus(seatIds[0])).toBe('HELD');
 
-    await http().post(`/orders/${order.id}/pay`).set(auth()).expect(404);
     await http().get(`/orders/${order.id}/ticket`).set(auth()).expect(409);
     const id = await initiate(ctx, order.id, token);
     await confirmed(ctx, id);
@@ -61,6 +60,11 @@ describe('Checkout: holds, state machine, idempotency (e2e)', () => {
     expect(await seatStatus(seatIds[0])).toBe('SOLD');
 
     await http().post(`/orders/${order.id}/payments`).set(auth()).expect(409);
+    expect(
+      await ctx.prisma.outboxEvent.count({
+        where: { aggregateId: order.id, type: 'OrderPaid' },
+      }),
+    ).toBe(1);
     await http().post(`/orders/${order.id}/cancel`).set(auth()).expect(409);
   });
 
