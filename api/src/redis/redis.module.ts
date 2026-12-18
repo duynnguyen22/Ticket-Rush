@@ -15,7 +15,8 @@ async function connectRedis(config: AppConfigService): Promise<Redis> {
     lazyConnect: true,
     enableOfflineQueue: false,
     connectTimeout: 500,
-    commandTimeout: 500,
+    // Allow one polling interval during a sale. Keep cache-only fallback fast.
+    commandTimeout: config.waitingRoomEnabled ? 2000 : 500,
     maxRetriesPerRequest: 1,
   });
   client.on('error', (error) => logger.warn(error.message));

@@ -1,8 +1,12 @@
 import request from 'supertest';
+import type { Redis } from 'ioredis';
+import { REDIS_CLIENT } from '../src/redis/redis.constants';
 import { AppConfigService } from '../src/config/app-config.service';
 import { UserRole } from '../src/generated/prisma/enums';
 import { Admitter } from '../src/modules/waiting-room/admitter';
 import { QueueResponseDto } from '../src/modules/waiting-room/queue-response.dto';
+process.env.WAITING_ROOM_ENABLED = 'true';
+
 import {
   bodyOf,
   createTestApp,
@@ -56,7 +60,6 @@ describe('Waiting room (real Redis + Postgres)', () => {
     ctx = await createTestApp();
     await resetDatabase(ctx.prisma);
     const config = ctx.app.get(AppConfigService);
-    jest.spyOn(config, 'waitingRoomEnabled', 'get').mockReturnValue(true);
     jest.spyOn(config, 'waitingRoomAdmitPerMinute', 'get').mockReturnValue(60);
     const organizer = await createUser(
       ctx.prisma,
@@ -76,7 +79,17 @@ describe('Waiting room (real Redis + Postgres)', () => {
     await ctx.app.close();
   });
 
+  it('bounds Redis commands to one poll interval', () => {
+    expect(ctx.app.get<Redis>(REDIS_CLIENT).options).toMatchObject({
+      commandTimeout: 2000,
+    });
+  });
+
   it('denies missing tokens with join instructions', async () => {
+    const details = await http()
+      .get('/events/' + event.id)
+      .expect(200);
+    expect(details.body).toMatchObject({ waitingRoomEnabled: true });
     const res = await place(buyer, event.seats[0].id).expect(403);
     expect(bodyOf<{ message: string }>(res).message).toMatch(/join the queue/i);
   });

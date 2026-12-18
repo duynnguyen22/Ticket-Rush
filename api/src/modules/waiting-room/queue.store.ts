@@ -57,15 +57,22 @@ export class QueueStore {
   }
 
   async status(eventId: string, buyerId: string, action: 'join' | 'poll') {
-    const [position, expiry] = (await this.redis.eval(
-      STATUS,
-      2,
-      this.prefix + eventId,
-      this.prefix + 'active',
-      eventId,
-      buyerId,
-      action,
-    )) as [number, number];
+    const lookup = () =>
+      this.redis.eval(
+        STATUS,
+        2,
+        this.prefix + eventId,
+        this.prefix + 'active',
+        eventId,
+        buyerId,
+        action,
+      ) as Promise<[number, number]>;
+    const [position, expiry] = await lookup().catch((error: unknown) => {
+      // A timed-out join may already have run. ZADD NX preserves its rank.
+      if (error instanceof Error && error.message === 'Command timed out')
+        return lookup();
+      throw error;
+    });
     return { position, expiry };
   }
 

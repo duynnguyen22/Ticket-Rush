@@ -46,8 +46,14 @@ export class OrdersRepository {
    * PENDING order that holds them. If the claim throws, nothing is written.
    */
   hold({ userId, seatIds }: HoldRequest): Promise<OrderDetails> {
-    const holdUntil = new Date(Date.now() + this.config.holdTtlSeconds * 1000);
+    // Admitted buyers have already waited in line. Allow a bounded pool wait (ADR-006).
+    const options = this.config.waitingRoomEnabled
+      ? { maxWait: 5000 }
+      : undefined;
     return this.prisma.$transaction(async (tx) => {
+      const holdUntil = new Date(
+        Date.now() + this.config.holdTtlSeconds * 1000,
+      );
       const seats = await this.seatClaim.claim(tx, seatIds, holdUntil);
       return insertPendingOrder(tx, {
         userId,
@@ -55,7 +61,7 @@ export class OrdersRepository {
         seats,
         expiresAt: holdUntil,
       });
-    });
+    }, options);
   }
 
   async findOwned(id: string, userId: string): Promise<OrderDetails | null> {
