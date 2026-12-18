@@ -43,9 +43,11 @@ Architecture Decision Records live in [`docs/adr/`](docs/adr/).
 | [001](docs/adr/001-orm-choice.md) | Prisma 7 as the ORM; raw SQL only where locking needs it | Accepted |
 | [002](docs/adr/002-locking-strategy.md) | `SELECT … FOR UPDATE` for the seat claim, plus a partial unique index on active order items as the last line of defense | Accepted |
 | [003](docs/adr/003-holds-and-idempotency.md) | Holds on the seat row (`HELD` + expiry, 10 s release job); `Idempotency-Key` as a reserve-then-complete row | Accepted |
+| [004](docs/adr/004-caching-and-rate-limiting.md) | Cache event summaries and share rate limits in Redis | Accepted |
+| [005](docs/adr/005-queues-and-payments.md) | Confirm signed payment callbacks in BullMQ and issue QR tickets | Accepted |
+| [006](docs/adr/006-outbox-and-waiting-room.md) | Queue buyers per event and publish paid orders from Postgres | Accepted |
 
 ## Benchmarks
-
 ### Oversell test (1,000 buyers → 100 seats)
 
 Each row: 3 runs on 2026-12-16, `BUY_STRATEGY` as named, oversold counted in the database.
@@ -65,13 +67,39 @@ Each row: 3 runs on 2026-12-16, `BUY_STRATEGY` as named, oversold counted in the
 
 Details: [Bug: overselling](#bug-overselling), [Fix: three ways, measured](#fix-three-ways-measured) and [Checkout: holds and idempotency](#checkout-holds-and-idempotency). Decisions: [ADR-002](docs/adr/002-locking-strategy.md), [ADR-003](docs/adr/003-holds-and-idempotency.md).
 
+## Phase 3 · Performance and async checkout
+
+### Week 7 · Event cache and rate limits
+Redis caches event summaries for 30 seconds. Holds, payments, cancellations, expiry and organizer edits invalidate after commit. Seat maps read live rows. Each minute, the default limits allow 600 requests per IP, 10 attempts per identity per sensitive endpoint and 60 queue polls per buyer. See [query plans](docs/perf/week-7-explain.md).
+
+Three complete `loadtest/run-read.sh` pairs on 2026-12-18, 30 seconds each mode, 500 seats, throttling off. The target was 100 event reads/s plus 10 maps/s. [ADR-004](docs/adr/004-caching-and-rate-limiting.md) links the runs and documents three attempts repeated after dropped iterations, including a Redis fallback.
+
+| Cache | GET /events/:id p95 (ms) | Event req/s | Map p95 (ms) | HTTP errors | Dropped |
+|---|---|---|---|---|---|
+| Off | 17.28 / 22.51 / 45.35 | 99.97 / 99.89 / 99.96 | 25.16 / 32.03 / 61.88 | 0% | 0 |
+| On | 12.50 / 12.39 / 14.66 | 100.02 / 99.96 / 99.96 | 25.99 / 25.92 / 29.41 | 0% | 0 |
+
+With throttling off, the 1,000-buyer [baseline](loadtest/results/phase3-pessimistic-2026-12-18T14-48-38.json) and [final regression](loadtest/results/phase3-final-pessimistic-2026-12-18T15-02-47.json) each produced 100 holds, 900 expected conflicts, [zero oversells](loadtest/results/phase3-final-pessimistic-2026-12-18T15-02-47-db.txt) and 0% unexpected errors. Checkout p95 was 546.4 / 481.6 ms at 1,706.5 / 1,926.8 buy requests/s.
+
+### Week 8 · Payments and QR tickets
+`POST /orders/:id/payments` starts a mock payment. The signed webhook schedules confirmation. Poll `GET /orders/:id` until PAID, then fetch `GET /orders/:id/ticket`. Late captures require manual refund review. The email worker writes the signed QR to `api/tmp/outbox-mail/<orderId>.html`.
+
+Run `loadtest/drill-kill-worker.sh` with a seeded database, curl, jq and no API or workers running. [Recovery took 62 seconds](loadtest/results/drill-kill-worker-2026-12-18T14-48-52.txt) after restarting the worker. One payment succeeded, one order became PAID, one seat sold and one published event produced one receipt and one matching email.
+
+### Week 9 · Waiting room and transactional outbox
+With `WAITING_ROOM_ENABLED=true`, the web client joins `POST /events/:id/queue`, polls with GET every two seconds and passes `X-Admission-Token` on checkout. Each event admits up to 1,200 buyers per minute with 120-second grants. Payment confirmation writes `OrderPaid` in the sale transaction. The relay publishes it to `order-events`, whose consumer schedules email before recording its receipt.
+
+The [5,000-VU run](loadtest/results/phase3-flash-final-2026-12-18T15-07-34-60061.json) admitted everyone by 291.95 s. There were 100 payments, 4,900 expected conflicts, [zero oversells](loadtest/results/phase3-flash-final-2026-12-18T15-07-34-60061-db.txt), 0% unexpected errors and zero 429s. Checkout p95 was 28.70 ms at 17.12 attempts/s (1,195.5 HTTP req/s overall). All 100 receipts arrived within 5.224 s of the first event and 0.353 s of the last.
+
+Run `loadtest/run-flash-sale.sh` against an API started with `WAITING_ROOM_ENABLED=true THROTTLE_IP_LIMIT=200000` for the shared test IP. **Reseeds the dev database.** [ADR-006](docs/adr/006-outbox-and-waiting-room.md) covers three failed runs, the retry and two recovered background timeouts.
+
 ## How to run
 
-Requires Node 24, pnpm and Docker.
+Requires Node 24, pnpm and Docker. In the root `.env`, generate separate values for `JWT_ACCESS_SECRET`, `PAYMENT_WEBHOOK_SECRET` and `TICKET_SIGNING_SECRET` with `openssl rand -base64 48` for each.
 
 ```bash
-cp .env.example .env                        # then set JWT_ACCESS_SECRET: openssl rand -base64 48
-docker compose up -d                        # Postgres 16 on localhost:5433
+cp .env.example .env                        # then set the three secrets
+docker compose -p ticket_rush up -d postgres redis  # localhost ports 5433 and 6379
 cd api && pnpm install                      # approve Prisma/bcrypt build scripts if pnpm asks
 pnpm prisma migrate dev                     # create the tables
 pnpm prisma generate                        # generate the Prisma client into src/generated
@@ -103,13 +131,12 @@ Manual checks by hand (API, Swagger, web buy flow): [docs/manual-testing.md](doc
 DB GUI: host `localhost`, port `5433`, user/password/db `ticketrush`.
 
 ## Bug: overselling
-
 Until Week 5, `POST /orders` was the naive flow: read seat, check `AVAILABLE`, insert order, mark `SOLD`. It was racy on purpose. It is still available as `BUY_STRATEGY=naive` for comparison (the unique index now stops it from overselling, see below).
 
-**Reproduce it** (API running, Postgres up, k6 installed):
+**Reproduce it** with k6, Postgres and Redis running. Start the API with `THROTTLE_ENABLED=false` and `WAITING_ROOM_ENABLED=false`.
 
 ```bash
-loadtest/run-oversell.sh naive
+COMPOSE_PROJECT_NAME=ticket_rush loadtest/run-oversell.sh naive
 ```
 
 The script reseeds the database, adds 1,000 buyers (`api/prisma/seed-loadtest.ts`) and runs [`loadtest/oversell.js`](loadtest/oversell.js). Each buyer logs in, then all 1,000 send `POST /orders` for one of 100 seats in section A at the same instant, so each seat gets 10 buyers. Finally it counts the damage in the database with [`loadtest/check-oversell.sql`](loadtest/check-oversell.sql). Results are saved in [`loadtest/results/`](loadtest/results/).
@@ -135,7 +162,6 @@ time  Buyer A (tx A)                          Buyer B (tx B)
 **Harness notes.** macOS accepts only 128 pending TCP connections (`kern.ipc.somaxconn`), and Node closes idle keep-alive connections after 5 s. So the script spreads logins over the 4 s before the start, and each buy reuses its warm connection. A first attempt that logged everyone in at once lost about 40% of requests to `connection reset` (`naive-run1-*` in results).
 
 ## Fix: three ways, measured
-
 Week 5 moved the seat claim behind a `SeatClaim` interface ([`api/src/modules/orders/claims/`](api/src/modules/orders/claims/)), selected by `BUY_STRATEGY`, and ran the same k6 test against each:
 
 - **A. Pessimistic** (`pessimistic`): `SELECT … FROM seats … FOR UPDATE OF s ORDER BY id` inside the transaction. A rival's SELECT blocks on the row lock, then sees `SOLD` and gets a 409. `skip_locked` is the same with `SKIP LOCKED`: rivals skip the locked row and fail fast.
@@ -151,16 +177,15 @@ Week 5 moved the seat claim behind a `SeatClaim` interface ([`api/src/modules/or
 **Reproduce the comparison** (Postgres up, nothing on port 3000):
 
 ```bash
-loadtest/run-strategies.sh 3 naive pessimistic skip_locked optimistic   # 3 runs each, boots the API per strategy
+COMPOSE_PROJECT_NAME=ticket_rush loadtest/run-strategies.sh 3 naive pessimistic skip_locked optimistic
 ```
 
 **Study (Week 5):** PostgreSQL docs, [13.3.2 Row-Level Locks](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS) (`FOR UPDATE`, `SKIP LOCKED`), [7.8 SELECT … The Locking Clause](https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE), [11.8 Partial Indexes](https://www.postgresql.org/docs/16/indexes-partial.html); Prisma [interactive transactions](https://www.prisma.io/docs/orm/prisma-client/queries/transactions#interactive-transactions) (`maxWait`, `timeout`).
 
 ## Checkout: holds and idempotency
-
 Week 6 turned the instant purchase into a real checkout ([ADR-003](docs/adr/003-holds-and-idempotency.md)):
 
-- `POST /orders` now **holds** the seats: the order is `PENDING` with `expiresAt` 10 minutes ahead, the seats are `HELD` (the grid shows them as taken). `POST /orders/:id/pay` → `PAID`, seats `SOLD`. `POST /orders/:id/cancel` → `CANCELLED`, seats back on sale. `GET /orders/:id` for the owner.
+- `POST /orders` now **holds** the seats: the order is `PENDING` with `expiresAt` 10 minutes ahead, the seats are `HELD` (the grid shows them as taken). Week 8 replaced direct payment with `POST /orders/:id/payments` and asynchronous confirmation. `POST /orders/:id/cancel` → `CANCELLED`, seats back on sale. `GET /orders/:id` for the owner.
 - **Order state machine:** `PENDING → PAID | EXPIRED | CANCELLED`, nothing else. Enforced twice: in code ([`order-state.ts`](api/src/modules/orders/order-state.ts)) and in every SQL write, which is conditional on the current status, so a buyer paying and the expiry job can never both win.
 - **Expiry job:** [`hold-expiry.service.ts`](api/src/modules/orders/hold-expiry.service.ts) runs every 10 s, moves lapsed `PENDING` orders to `EXPIRED`, releases their items and frees the seats. Paying checks `expires_at` itself, so a late job can delay a seat's return but never oversell it.
 - **`Idempotency-Key`:** send any unique string per attempt on `POST /orders`. The key is reserved in `idempotency_keys` *before* the order is created, so parallel retries can't all get in: one runs, the others get 409 while it is in flight and the stored response afterwards (`Idempotent-Replayed: true`). Same key with a different body → 422. Keys live 24 h.

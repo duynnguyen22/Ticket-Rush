@@ -1,0 +1,18 @@
+== Orders vs seats ==
+order_items|seats_sold|oversold
+100|100|0
+(1 row)
+== How many orders each sold seat got ==
+orders_for_seat|seats
+1|100
+(1 row)
+== Worst seats ==
+seat|orders|distinct_buyers
+(0 rows)
+paid|active|distinct_seats|unpublished|orders_with_receipt|order_paid_events
+100|100|100|0|100|100
+waiting=0
+first_event_to_last_publish_s|first_event_to_last_receipt_s|last_event_to_last_receipt_s
+2.242000|2.376000|0.464000
+(1 row)
+{"status":"ok","database":"up"}
