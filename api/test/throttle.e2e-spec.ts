@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -62,6 +63,12 @@ describe('Shared rate limits (e2e)', () => {
     const unknown = randomUUID() + '@rate.test';
     await login(first, unknown).expect(401);
     await login(first, unknown.toUpperCase()).expect(401);
+    const digest = createHash('sha256')
+      .update('127.0.0.1:' + unknown)
+      .digest('hex');
+    expect(
+      await redis.get('throttle:test:AuthController:login:' + digest),
+    ).toBe('2');
     const res = await login(second, unknown).expect(429);
     const body = bodyOf<ErrorBody>(res);
     expect(typeof body.message).toBe('string');
@@ -86,13 +93,14 @@ describe('Shared rate limits (e2e)', () => {
       await http(second).get(path).set(auth).expect(200);
   });
 
-  it('applies only the IP budget to signed webhook routes', async () => {
+  it('checks the webhook signature even after exhausting the IP budget', async () => {
+    await redis.set(ipKey, '6', 'EX', 60);
     for (let i = 0; i < 3; i++)
       await http(first)
         .post('/payments/webhook')
         .send({ paymentId: randomUUID(), eventId: randomUUID() })
         .expect(401);
-    expect(await redis.get(ipKey)).toBe('3');
+    expect(await redis.get(ipKey)).toBe('6');
   });
 
   it('shares the order budget per authenticated buyer and separates payment attempts', async () => {

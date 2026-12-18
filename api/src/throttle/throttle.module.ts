@@ -41,7 +41,9 @@ function identity(context: ExecutionContext): string {
     body && typeof body === 'object' && 'email' in body
       ? body.email
       : undefined;
-  return typeof email === 'string' ? email.trim().toLowerCase() : String(ip);
+  return typeof email === 'string'
+    ? ip + ':' + email.trim().toLowerCase()
+    : String(ip);
 }
 
 function options(

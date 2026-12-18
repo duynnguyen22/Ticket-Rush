@@ -4,11 +4,20 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AppConfigService } from '../src/config/app-config.service';
 import { OutboxWriter } from '../src/modules/outbox/outbox.writer';
-import { PaymentQueues } from '../src/modules/payments/payment-queues';
+import {
+  PAYMENT_QUEUES,
+  type PaymentQueuePort,
+} from '../src/modules/payments/payment-queues';
 import request from 'supertest';
 import { HoldExpiryService } from '../src/modules/orders/hold-expiry.service';
 import { seedCheckout } from './checkout-fixture';
-import { bodyOf, createTestApp, TestContext } from './helpers';
+import {
+  bodyOf,
+  createTestApp,
+  createUser,
+  loginAs,
+  TestContext,
+} from './helpers';
 import {
   confirmed,
   initiate,
@@ -112,7 +121,7 @@ describe('Signed payments (e2e)', () => {
       await createOrder([seatIds[7]]).expect(201),
     );
     const paymentId = await initiate(ctx, id, token);
-    await webhook(ctx, paymentId, true).expect(401);
+    await webhook(ctx, paymentId, { invalid: true }).expect(401);
     const payment = await ctx.prisma.payment.findUniqueOrThrow({
       where: { id: paymentId },
     });
@@ -143,6 +152,16 @@ describe('Signed payments (e2e)', () => {
     });
     expect(seat.status).toBe('HELD');
     await http().get(`/orders/${id}/ticket`).set(auth()).expect(409);
+    await http().get('/payments/review').set(auth()).expect(403);
+    await createUser(ctx.prisma, 'admin@e2e.test', 'ADMIN');
+    const admin = await loginAs(ctx, 'admin@e2e.test');
+    const res = await http()
+      .get('/payments/review')
+      .auth(admin, { type: 'bearer' })
+      .expect(200);
+    expect(res.body).toEqual([
+      expect.objectContaining({ id: paymentId, orderId: id }),
+    ]);
   });
 
   it('dead-letters an undeliverable ticket after four attempts', async () => {
@@ -154,7 +173,7 @@ describe('Signed payments (e2e)', () => {
     const dlq = new Queue('payments-dlq', options);
     const id = randomUUID();
     try {
-      await ctx.app.get(PaymentQueues).enqueue('email', id);
+      await ctx.app.get<PaymentQueuePort>(PAYMENT_QUEUES).enqueue('email', id);
       for (let i = 0; i < 120 && !(await dlq.getJob(`email-${id}`)); i++)
         await delay(100);
       expect((await email.getJob(id))?.attemptsMade).toBe(4);

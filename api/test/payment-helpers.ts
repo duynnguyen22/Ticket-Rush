@@ -26,9 +26,13 @@ export async function initiate(
   return bodyOf<{ paymentId: string }>(res).paymentId;
 }
 
-export function webhook(ctx: TestContext, paymentId: string, invalid = false) {
+export function webhook(
+  ctx: TestContext,
+  paymentId: string,
+  options: { invalid?: boolean; capturedAt?: string } = {},
+) {
   const body = JSON.stringify(
-    { paymentId, eventId: `mock-${paymentId}` },
+    { paymentId, eventId: `mock-${paymentId}`, capturedAt: options.capturedAt },
     null,
     2,
   );
@@ -37,7 +41,7 @@ export function webhook(ctx: TestContext, paymentId: string, invalid = false) {
   return request(ctx.app.getHttpServer())
     .post('/payments/webhook')
     .set('Content-Type', 'application/json')
-    .set('X-Signature', invalid ? '0'.repeat(64) : signature)
+    .set('X-Signature', options.invalid ? '0'.repeat(64) : signature)
     .send(body);
 }
 
@@ -46,7 +50,7 @@ export async function confirmed(ctx: TestContext, id: string) {
     const payment = await ctx.prisma.payment.findUniqueOrThrow({
       where: { id },
     });
-    if (payment.status === 'SUCCEEDED') return payment;
+    if (payment.status === 'SUCCEEDED' && payment.confirmedAt) return payment;
     await delay(30);
   }
   throw new Error(`Payment ${id} did not settle`);

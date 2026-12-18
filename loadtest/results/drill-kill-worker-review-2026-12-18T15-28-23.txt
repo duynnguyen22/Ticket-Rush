@@ -1,0 +1,4 @@
+Created order 61431bb7-b09f-4b5c-bb61-302e5a455bb9 and payment 9a903dd6-75f1-4741-8bb6-7cbf0ede2230
+SIGKILL during payment-confirmation. Order still PENDING.
+Restarted worker reclaimed the stalled job after 61s.
+PASS: PAID transitions=1, SUCCEEDED payments=1, SOLD seats=1, published OrderPaid with receipt=1, matching QR emails=1

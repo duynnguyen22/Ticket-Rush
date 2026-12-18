@@ -1,16 +1,16 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AppConfigService } from '../../config/app-config.service';
-import { PaymentProvider } from './payment-provider';
-import { PaymentQueues } from './payment-queues';
+import { PaymentProvider, WebhookSimulator } from './payment-provider';
+import { PAYMENT_QUEUES, type PaymentQueuePort } from './payment-queues';
 
 @Injectable()
-export class MockPaymentProvider implements PaymentProvider {
+export class MockPaymentProvider implements PaymentProvider, WebhookSimulator {
   readonly name = 'mock';
 
   constructor(
     private readonly config: AppConfigService,
-    private readonly queues: PaymentQueues,
+    @Inject(PAYMENT_QUEUES) private readonly queues: PaymentQueuePort,
   ) {}
 
   create(paymentId: string): Promise<void> {
@@ -21,8 +21,12 @@ export class MockPaymentProvider implements PaymentProvider {
     );
   }
 
-  async deliver(paymentId: string): Promise<void> {
-    const body = JSON.stringify({ paymentId, eventId: `mock-${paymentId}` });
+  async deliver(paymentId: string, capturedAt: string): Promise<void> {
+    const body = JSON.stringify({
+      paymentId,
+      capturedAt,
+      eventId: `mock-${paymentId}`,
+    });
     const response = await fetch(
       `http://127.0.0.1:${this.config.port}/payments/webhook`,
       {

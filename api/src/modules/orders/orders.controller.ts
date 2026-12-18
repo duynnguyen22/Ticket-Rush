@@ -8,17 +8,14 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
-  UseGuards,
+  Headers,
   UseInterceptors,
 } from '@nestjs/common';
 import type { AuthUser } from '../../common/auth/auth-user';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../generated/prisma/enums';
-import {
-  AdmissionGuard,
-  ADMISSION_HEADER,
-} from '../waiting-room/admission.guard';
+import { ADMISSION_HEADER } from '../waiting-room/admission.service';
 import {
   IDEMPOTENCY_HEADER,
   IdempotencyInterceptor,
@@ -35,7 +32,6 @@ export class OrdersController {
 
   /** Holds the seats for 10 minutes as a PENDING order. */
   @Post()
-  @UseGuards(AdmissionGuard)
   @ApiHeader({
     name: ADMISSION_HEADER,
     required: false,
@@ -51,8 +47,13 @@ export class OrdersController {
   async create(
     @CurrentUser() buyer: AuthUser,
     @Body() dto: CreateOrderDto,
+    @Headers(ADMISSION_HEADER) token?: string,
   ): Promise<OrderResponseDto> {
-    const order = await this.ordersService.placeOrder(buyer, dto.seatIds);
+    const order = await this.ordersService.placeOrder(
+      buyer,
+      dto.seatIds,
+      token,
+    );
     return OrderResponseDto.from(order);
   }
 

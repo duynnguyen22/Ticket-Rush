@@ -5,9 +5,18 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class TicketsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async find(orderId: string, userId?: string) {
+  findOwned(orderId: string, userId: string) {
+    if (!userId) return Promise.resolve(null);
+    return this.find({ id: orderId, userId });
+  }
+
+  findForDelivery(orderId: string) {
+    return this.find({ id: orderId });
+  }
+
+  private async find(where: { id: string; userId?: string }) {
     const row = await this.prisma.order.findFirst({
-      where: { id: orderId, userId },
+      where,
       select: {
         id: true,
         status: true,

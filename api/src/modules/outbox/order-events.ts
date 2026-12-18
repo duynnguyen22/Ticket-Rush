@@ -1,4 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  DEAD_LETTERS,
+  type DeadLetters,
+  RETRY_ATTEMPTS,
+} from '../../redis/job-recovery';
 import { Queue, Worker } from 'bullmq';
 import { AppConfigService } from '../../config/app-config.service';
 import { OrderEvent, OutboxRepository } from './outbox.repository';
@@ -26,8 +31,8 @@ export const queueProvider = {
         commandTimeout: 2000,
       },
       defaultJobOptions: {
-        attempts: 8,
-        backoff: { type: 'exponential', delay: 500 },
+        attempts: RETRY_ATTEMPTS,
+        backoff: { type: 'exponential', delay: 1000 },
         removeOnComplete: 1000,
       },
     });
@@ -41,6 +46,7 @@ export class OrderEvents {
   private worker?: Worker<OrderEvent>;
 
   constructor(
+    @Inject(DEAD_LETTERS) private readonly deadLetters: DeadLetters,
     private readonly config: AppConfigService,
     private readonly repository: OutboxRepository,
   ) {}
@@ -58,7 +64,7 @@ export class OrderEvents {
     );
     this.worker.on('error', (error) => logger.error(error));
     this.worker.on('failed', (job, error) =>
-      logger.error('Event ' + job?.id + ' failed', error),
+      this.deadLetters.archive(job, error),
     );
   }
 

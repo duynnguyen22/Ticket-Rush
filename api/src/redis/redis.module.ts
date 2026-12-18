@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import Redis from 'ioredis';
 import { AppConfigService } from '../config/app-config.service';
+import { DEAD_LETTERS, DeadLetters } from './job-recovery';
 import { REDIS_CLIENT } from './redis.constants';
 
 async function connectRedis(config: AppConfigService): Promise<Redis> {
@@ -31,13 +32,14 @@ async function connectRedis(config: AppConfigService): Promise<Redis> {
 @Global()
 @Module({
   providers: [
+    { provide: DEAD_LETTERS, useClass: DeadLetters },
     {
       provide: REDIS_CLIENT,
       inject: [AppConfigService],
       useFactory: connectRedis,
     },
   ],
-  exports: [REDIS_CLIENT],
+  exports: [REDIS_CLIENT, DEAD_LETTERS],
 })
 export class RedisModule implements OnApplicationShutdown {
   constructor(@Inject(REDIS_CLIENT) private readonly client: Redis) {}

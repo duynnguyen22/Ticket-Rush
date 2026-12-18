@@ -7,6 +7,7 @@ import {
 import { AuthUser } from '../../common/auth/auth-user';
 import { OrderStatus } from '../../generated/prisma/enums';
 import { EVENT_CACHE, type EventCache } from '../events/event-cache';
+import { AdmissionService } from '../waiting-room/admission.service';
 import { OrderLifecycleRepository } from './order-lifecycle.repository';
 import { assertTransition } from './order-state';
 import { OrdersRepository } from './orders.repository';
@@ -22,11 +23,17 @@ import { OrderDetails } from './orders.types';
 export class OrdersService {
   constructor(
     private readonly orders: OrdersRepository,
+    private readonly admission: AdmissionService,
     private readonly lifecycle: OrderLifecycleRepository,
     @Inject(EVENT_CACHE) private readonly cache: EventCache,
   ) {}
 
-  async placeOrder(buyer: AuthUser, seatIds: string[]): Promise<OrderDetails> {
+  async placeOrder(
+    buyer: AuthUser,
+    seatIds: string[],
+    token?: string,
+  ): Promise<OrderDetails> {
+    await this.admission.consume(token, buyer.id, seatIds);
     const order = await this.orders.hold({ userId: buyer.id, seatIds });
     await this.cache.invalidate(order.eventId);
     return order;

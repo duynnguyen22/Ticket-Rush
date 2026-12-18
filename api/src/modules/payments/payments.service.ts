@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PAYMENT_PROVIDER } from './payment-provider';
 import type { PaymentProvider } from './payment-provider';
-import { PaymentQueues } from './payment-queues';
+import { PAYMENT_QUEUES, type PaymentQueuePort } from './payment-queues';
 import { PaymentsRepository } from './payments.repository';
 
 @Injectable()
@@ -9,8 +9,12 @@ export class PaymentsService {
   constructor(
     private readonly payments: PaymentsRepository,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
-    private readonly queues: PaymentQueues,
+    @Inject(PAYMENT_QUEUES) private readonly queues: PaymentQueuePort,
   ) {}
+
+  review() {
+    return this.payments.review();
+  }
 
   async create(orderId: string, buyerId: string) {
     const payment = await this.payments.reserve(
@@ -18,19 +22,18 @@ export class PaymentsService {
       buyerId,
       this.provider.name,
     );
-    await this.provider.create(payment.id);
+    if (payment.status === 'PENDING') await this.provider.create(payment.id);
     return { paymentId: payment.id, orderId, status: payment.status };
   }
 
   async receive(
-    event: { paymentId: string; eventId: string },
+    event: { paymentId: string; eventId: string; capturedAt?: string },
     raw: Buffer,
     signature?: string,
   ): Promise<void> {
     this.provider.verify(raw, signature);
     const pending = await this.payments.recordSuccess(
-      event.paymentId,
-      event.eventId,
+      event,
       this.provider.name,
     );
     if (pending)

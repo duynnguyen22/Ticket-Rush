@@ -78,6 +78,17 @@ describe('validateEnv', () => {
     ).toThrow(/PAYMENT_WEBHOOK_SECRET/);
   });
 
+  it.each([
+    ['JWT_ACCESS_SECRET', 'replace-with-at-least-32-random-characters'],
+    ['PAYMENT_WEBHOOK_SECRET', 'local-only-replace-this-webhook-secret'],
+    ['TICKET_SIGNING_SECRET', 'local-only-replace-this-ticket-secret'],
+  ])('refuses sample %s outside tests', (key, value) => {
+    const env = { ...VALID, [key]: value };
+    expect(() => validateEnv(env)).toThrow(key);
+    expect(() => validateEnv({ ...env, NODE_ENV: 'production' })).toThrow(key);
+    expect(() => validateEnv({ ...env, NODE_ENV: 'test' })).not.toThrow();
+  });
+
   it('rejects an unknown NODE_ENV', () => {
     expect(() => validateEnv({ ...VALID, NODE_ENV: 'staging' })).toThrow(
       /NODE_ENV/,

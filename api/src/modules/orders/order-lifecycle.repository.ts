@@ -1,6 +1,20 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client';
 import { OrderStatus, SeatStatus } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
+
+const CALLBACK_GRACE_MS = 600_000;
+
+function releasable(now: Date): Prisma.OrderWhereInput {
+  return {
+    status: OrderStatus.PENDING,
+    payments: { none: { status: 'SUCCEEDED', confirmedAt: null } },
+    OR: [
+      { payments: { none: { status: 'PENDING' } } },
+      { expiresAt: { lte: new Date(now.getTime() - CALLBACK_GRACE_MS) } },
+    ],
+  };
+}
 
 type ReleaseStatus = typeof OrderStatus.EXPIRED | typeof OrderStatus.CANCELLED;
 
@@ -19,8 +33,14 @@ export class OrderLifecycleRepository {
    */
   release(orderIds: string[], to: ReleaseStatus, now: Date): Promise<string[]> {
     return this.prisma.$transaction(async (tx) => {
+      // Wait for starts and callbacks, then read their commits in a fresh statement.
+      await tx.$queryRaw`SELECT id FROM orders WHERE id IN (${Prisma.join(orderIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
       const moved = await tx.order.updateManyAndReturn({
-        where: { id: { in: orderIds }, status: OrderStatus.PENDING },
+        where: {
+          id: { in: orderIds },
+          ...releasable(now),
+          ...(to === 'EXPIRED' ? { expiresAt: { lte: now } } : {}),
+        },
         data: { status: to },
         select: { id: true, eventId: true },
       });
@@ -43,7 +63,7 @@ export class OrderLifecycleRepository {
 
   async findExpiredPendingIds(now: Date, limit = 500): Promise<string[]> {
     const rows = await this.prisma.order.findMany({
-      where: { status: OrderStatus.PENDING, expiresAt: { lte: now } },
+      where: { ...releasable(now), expiresAt: { lte: now } },
       select: { id: true },
       orderBy: { expiresAt: 'asc' },
       take: limit,

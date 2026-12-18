@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { createHmac } from 'node:crypto';
 import { AppConfigService } from '../../config/app-config.service';
 import { MockPaymentProvider } from './mock-payment.provider';
-import { PaymentQueues } from './payment-queues';
+import { PAYMENT_QUEUES } from './payment-queues';
 
 describe('MockPaymentProvider', () => {
   const secret = 'test'.repeat(12);
@@ -15,7 +15,7 @@ describe('MockPaymentProvider', () => {
     const module = await Test.createTestingModule({
       providers: [
         MockPaymentProvider,
-        { provide: PaymentQueues, useValue: {} },
+        { provide: PAYMENT_QUEUES, useValue: {} },
         {
           provide: AppConfigService,
           useValue: { paymentWebhookSecret: secret },

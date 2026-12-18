@@ -1,24 +1,38 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Job, Queue, Worker } from 'bullmq';
+import {
+  DEAD_LETTERS,
+  type DeadLetters,
+  RETRY_ATTEMPTS,
+  retryFailed,
+} from '../../redis/job-recovery';
 import { AppConfigService } from '../../config/app-config.service';
 import { OrderEvents } from '../outbox/order-events';
 
 const queues = ['mock-webhook', 'payment-confirmation', 'email'] as const;
 type QueueName = (typeof queues)[number];
-type Handlers = Record<QueueName, (id: string) => Promise<void>>;
+export const PAYMENT_QUEUES = Symbol('PAYMENT_QUEUES');
+interface Handlers {
+  'mock-webhook': (id: string, capturedAt: string) => Promise<void>;
+  'payment-confirmation': (id: string) => Promise<void>;
+  email: (id: string) => Promise<void>;
+}
+export interface PaymentQueuePort {
+  enqueue(name: QueueName, id: string, delay?: number): Promise<void>;
+  start(handlers: Handlers): void;
+}
 interface Payload {
   id: string;
+  capturedAt?: string;
 }
 
 @Injectable()
-export class PaymentQueues implements OnModuleDestroy {
+export class PaymentQueues implements PaymentQueuePort, OnModuleDestroy {
   private readonly logger = new Logger(PaymentQueues.name);
   private readonly producers = new Map<QueueName, Queue<Payload>>();
   private readonly workers: Worker<Payload>[] = [];
-  private readonly archiving = new Set<Promise<void>>();
-  private readonly deadLetters: Queue<Payload & { reason: string }>;
-
   constructor(
+    @Inject(DEAD_LETTERS) private readonly deadLetters: DeadLetters,
     private readonly config: AppConfigService,
     private readonly events: OrderEvents,
   ) {
@@ -30,7 +44,7 @@ export class PaymentQueues implements OnModuleDestroy {
       const queue = new Queue<Payload>(name, {
         ...options,
         defaultJobOptions: {
-          attempts: 4,
+          attempts: name === 'email' ? 4 : RETRY_ATTEMPTS,
           backoff: { type: 'exponential', delay: 1000 },
           removeOnComplete: 1000,
         },
@@ -38,8 +52,6 @@ export class PaymentQueues implements OnModuleDestroy {
       queue.on('error', (err) => this.logger.error(err));
       this.producers.set(name, queue);
     }
-    this.deadLetters = new Queue('payments-dlq', options);
-    this.deadLetters.on('error', (err) => this.logger.error(err));
   }
 
   private get prefix(): string {
@@ -47,7 +59,9 @@ export class PaymentQueues implements OnModuleDestroy {
   }
 
   async enqueue(name: QueueName, id: string, delay = 0): Promise<void> {
-    await this.producers.get(name)!.add(name, { id }, { jobId: id, delay });
+    const queue = this.producers.get(name)!;
+    if (await retryFailed(queue, id)) return;
+    await queue.add(name, { id }, { jobId: id, delay });
   }
 
   start(handlers: Handlers): void {
@@ -56,7 +70,7 @@ export class PaymentQueues implements OnModuleDestroy {
     for (const name of queues) {
       const worker = new Worker<Payload>(
         name,
-        (job) => handlers[name](job.data.id),
+        (job) => this.process(job, name, handlers),
         {
           prefix: this.prefix,
           connection: { url: this.config.redisUrl },
@@ -64,37 +78,26 @@ export class PaymentQueues implements OnModuleDestroy {
         },
       );
       worker.on('error', (err) => this.logger.error(err));
-      worker.on('failed', (job, error) => {
-        if (!job) return;
-        const pending = this.archive(job, error).catch((err: unknown) =>
-          this.logger.error(err),
-        );
-        this.archiving.add(pending);
-        void pending.finally(() => this.archiving.delete(pending));
-      });
+      worker.on('failed', (job, error) => this.deadLetters.archive(job, error));
       this.workers.push(worker);
     }
   }
 
-  private async archive(job: Job<Payload>, error: Error): Promise<void> {
-    if (!(await job.isFailed())) return;
-    this.logger.error(
-      `${job.name} ${job.id} exhausted retries: ${error.message}`,
-    );
-    await this.deadLetters.add(
-      job.name,
-      { ...job.data, reason: error.message },
-      {
-        jobId: `${job.name}-${job.id}`,
-      },
-    );
+  private async process(
+    job: Job<Payload>,
+    name: QueueName,
+    handlers: Handlers,
+  ) {
+    if (name !== 'mock-webhook') return handlers[name](job.data.id);
+    const capturedAt = job.data.capturedAt ?? new Date().toISOString();
+    if (!job.data.capturedAt) await job.updateData({ ...job.data, capturedAt });
+    await handlers[name](job.data.id, capturedAt);
   }
 
   async onModuleDestroy(): Promise<void> {
     await this.events.stop();
     await Promise.all(this.workers.map((worker) => worker.close()));
-    await Promise.all(this.archiving);
-    const queues = [...this.producers.values(), this.deadLetters];
+    const queues = [...this.producers.values()];
     await Promise.all(queues.map((queue) => queue.close()));
   }
 }

@@ -70,7 +70,7 @@ Details: [Bug: overselling](#bug-overselling), [Fix: three ways, measured](#fix-
 ## Phase 3 · Performance and async checkout
 
 ### Week 7 · Event cache and rate limits
-Redis caches event summaries for 30 seconds. Holds, payments, cancellations, expiry and organizer edits invalidate after commit. Seat maps read live rows. Each minute, the default limits allow 600 requests per IP, 10 attempts per identity per sensitive endpoint and 60 queue polls per buyer. See [query plans](docs/perf/week-7-explain.md).
+Redis caches event summaries for 30 seconds. Holds, payments, cancellations, expiry and organizer edits invalidate after commit. Seat maps read live rows. Each minute, the default limits allow 600 requests per IP, 10 attempts per identity per sensitive endpoint and 60 queue polls per buyer. Login uses email plus IP. Signed payment webhooks bypass both limits. See [query plans](docs/perf/week-7-explain.md).
 
 Three complete `loadtest/run-read.sh` pairs on 2026-12-18, 30 seconds each mode, 500 seats, throttling off. The target was 100 event reads/s plus 10 maps/s. [ADR-004](docs/adr/004-caching-and-rate-limiting.md) links the runs and documents three attempts repeated after dropped iterations, including a Redis fallback.
 
@@ -79,17 +79,17 @@ Three complete `loadtest/run-read.sh` pairs on 2026-12-18, 30 seconds each mode,
 | Off | 17.28 / 22.51 / 45.35 | 99.97 / 99.89 / 99.96 | 25.16 / 32.03 / 61.88 | 0% | 0 |
 | On | 12.50 / 12.39 / 14.66 | 100.02 / 99.96 / 99.96 | 25.99 / 25.92 / 29.41 | 0% | 0 |
 
-With throttling off, the 1,000-buyer [baseline](loadtest/results/phase3-pessimistic-2026-12-18T14-48-38.json) and [final regression](loadtest/results/phase3-final-pessimistic-2026-12-18T15-02-47.json) each produced 100 holds, 900 expected conflicts, [zero oversells](loadtest/results/phase3-final-pessimistic-2026-12-18T15-02-47-db.txt) and 0% unexpected errors. Checkout p95 was 546.4 / 481.6 ms at 1,706.5 / 1,926.8 buy requests/s.
+With throttling off, the 1,000-buyer [baseline](loadtest/results/phase3-pessimistic-2026-12-18T14-48-38.json) and [pre-review run](loadtest/results/phase3-final-pessimistic-2026-12-18T15-02-47.json) each produced 100 holds, 900 expected conflicts, [zero oversells](loadtest/results/phase3-final-pessimistic-2026-12-18T15-02-47-db.txt) and 0% unexpected errors. Checkout p95 was 546.4 / 481.6 ms at 1,706.5 / 1,926.8 buy requests/s. The [review rerun](loadtest/results/phase3-review-pessimistic-2026-12-18T15-28-09.json) had the same counts and [zero oversells](loadtest/results/phase3-review-pessimistic-2026-12-18T15-28-09-db.txt), with p95 of 484.5 ms and 1,912 buy requests/s.
 
 ### Week 8 · Payments and QR tickets
-`POST /orders/:id/payments` starts a mock payment. The signed webhook schedules confirmation. Poll `GET /orders/:id` until PAID, then fetch `GET /orders/:id/ticket`. Late captures require manual refund review. The email worker writes the signed QR to `api/tmp/outbox-mail/<orderId>.html`.
+`POST /orders/:id/payments` starts a mock payment. The signed webhook records capture time and schedules confirmation. Cancel returns 409 during payment. A pending callback gets up to ten minutes of grace after expiry. A recorded on-time capture stays protected until confirmation, and a reconciler retries stranded confirmations. Poll `GET /orders/:id` until PAID, then fetch `GET /orders/:id/ticket`. Admins review late captures at `GET /payments/review` for manual refund. The email worker writes the signed QR to `api/tmp/outbox-mail/<orderId>.html`.
 
-Run `loadtest/drill-kill-worker.sh` with a seeded database, curl, jq and no API or workers running. [Recovery took 62 seconds](loadtest/results/drill-kill-worker-2026-12-18T14-48-52.txt) after restarting the worker. One payment succeeded, one order became PAID, one seat sold and one published event produced one receipt and one matching email.
+Run `loadtest/drill-kill-worker.sh` with a seeded database, curl, jq and no API or workers running. [Recovery took 62 seconds](loadtest/results/drill-kill-worker-2026-12-18T14-48-52.txt) after restarting the worker. The [review rerun](loadtest/results/drill-kill-worker-review-2026-12-18T15-28-23.txt) took 61 seconds. One payment succeeded, one order became PAID, one seat sold and one published event produced one receipt and one matching email.
 
 ### Week 9 · Waiting room and transactional outbox
-With `WAITING_ROOM_ENABLED=true`, the web client joins `POST /events/:id/queue`, polls with GET every two seconds and passes `X-Admission-Token` on checkout. Each event admits up to 1,200 buyers per minute with 120-second grants. Payment confirmation writes `OrderPaid` in the sale transaction. The relay publishes it to `order-events`, whose consumer schedules email before recording its receipt.
+With `WAITING_ROOM_ENABLED=true`, the web client joins `POST /events/:id/queue`, polls with GET every two seconds and passes `X-Admission-Token` on checkout. Each event admits up to 1,200 buyers per minute with 120-second single-use grants. Retry a completed request with the same idempotency key. A new attempt requires rejoining. Payment confirmation writes `OrderPaid` in the sale transaction. The relay publishes it to `order-events`, whose consumer schedules email before recording its receipt. The relay reopens published events missing receipts after ten minutes.
 
-The [5,000-VU run](loadtest/results/phase3-flash-final-2026-12-18T15-07-34-60061.json) admitted everyone by 291.95 s. There were 100 payments, 4,900 expected conflicts, [zero oversells](loadtest/results/phase3-flash-final-2026-12-18T15-07-34-60061-db.txt), 0% unexpected errors and zero 429s. Checkout p95 was 28.70 ms at 17.12 attempts/s (1,195.5 HTTP req/s overall). All 100 receipts arrived within 5.224 s of the first event and 0.353 s of the last.
+The [5,000-VU run](loadtest/results/phase3-flash-final-2026-12-18T15-07-34-60061.json) admitted everyone by 291.95 s. There were 100 payments, 4,900 expected conflicts, [zero oversells](loadtest/results/phase3-flash-final-2026-12-18T15-07-34-60061-db.txt), 0% unexpected errors and zero 429s. Admission paced these requests and the shared IP limit was raised to 200,000. This workload differs from the simultaneous burst above. Checkout p95 was 28.70 ms at 17.12 attempts/s (1,195.5 HTTP req/s overall). All 100 receipts arrived within 5.224 s of the first event and 0.353 s of the last.
 
 Run `loadtest/run-flash-sale.sh` against an API started with `WAITING_ROOM_ENABLED=true THROTTLE_IP_LIMIT=200000` for the shared test IP. **Reseeds the dev database.** [ADR-006](docs/adr/006-outbox-and-waiting-room.md) covers three failed runs, the retry and two recovered background timeouts.
 
@@ -107,7 +107,7 @@ pnpm prisma db seed                         # 3 users, 1 venue, 1 event, 500 sea
 pnpm start:dev                              # API on http://localhost:3000
 ```
 
-`BUY_STRATEGY` (default `pessimistic`) picks how `POST /orders` claims seats: `naive | pessimistic | skip_locked | optimistic` ([ADR-002](docs/adr/002-locking-strategy.md)). `HOLD_TTL_SECONDS` (default 600) is how long a `PENDING` order holds its seats.
+`BUY_STRATEGY` (default `pessimistic`) picks how `POST /orders` claims seats: `naive | pessimistic | skip_locked | optimistic` ([ADR-002](docs/adr/002-locking-strategy.md)). `HOLD_TTL_SECONDS` (default 600) sets the capture deadline.
 
 - API docs (Swagger): http://localhost:3000/docs (spec at `/docs-json`). Log in with `POST /auth/login`, then click **Authorize**.
 - Seed accounts: `admin@`, `organizer@`, `buyer@ticketrush.test`; password in `api/prisma/seed.ts` (or `SEED_PASSWORD`).
@@ -185,9 +185,9 @@ COMPOSE_PROJECT_NAME=ticket_rush loadtest/run-strategies.sh 3 naive pessimistic 
 ## Checkout: holds and idempotency
 Week 6 turned the instant purchase into a real checkout ([ADR-003](docs/adr/003-holds-and-idempotency.md)):
 
-- `POST /orders` now **holds** the seats: the order is `PENDING` with `expiresAt` 10 minutes ahead, the seats are `HELD` (the grid shows them as taken). Week 8 replaced direct payment with `POST /orders/:id/payments` and asynchronous confirmation. `POST /orders/:id/cancel` → `CANCELLED`, seats back on sale. `GET /orders/:id` for the owner.
+- `POST /orders` now **holds** the seats: the order is `PENDING` with `expiresAt` 10 minutes ahead, the seats are `HELD` (the grid shows them as taken). Week 8 replaced direct payment with `POST /orders/:id/payments` and asynchronous confirmation. Before payment starts, `POST /orders/:id/cancel` returns the seats to sale. `GET /orders/:id` for the owner.
 - **Order state machine:** `PENDING → PAID | EXPIRED | CANCELLED`, nothing else. Enforced twice: in code ([`order-state.ts`](api/src/modules/orders/order-state.ts)) and in every SQL write, which is conditional on the current status, so a buyer paying and the expiry job can never both win.
-- **Expiry job:** [`hold-expiry.service.ts`](api/src/modules/orders/hold-expiry.service.ts) runs every 10 s, moves lapsed `PENDING` orders to `EXPIRED`, releases their items and frees the seats. Paying checks `expires_at` itself, so a late job can delay a seat's return but never oversell it.
+- **Expiry job:** [`hold-expiry.service.ts`](api/src/modules/orders/hold-expiry.service.ts) runs every 10 s, moves lapsed `PENDING` orders without payment protection to `EXPIRED`, releases their items and frees the seats. Paying checks `expires_at` itself, so a late job can delay a seat's return but never oversell it.
 - **`Idempotency-Key`:** send any unique string per attempt on `POST /orders`. The key is reserved in `idempotency_keys` *before* the order is created, so parallel retries can't all get in: one runs, the others get 409 while it is in flight and the stored response afterwards (`Idempotent-Replayed: true`). Same key with a different body → 422. Keys live 24 h.
 
 **Proof in tests:** [`api/test/checkout.e2e-spec.ts`](api/test/checkout.e2e-spec.ts): 5 parallel identical requests → exactly 1 order; hold → pay → `SOLD`; cancel frees the seat; a lapsed hold is expired by the job and the seat is buyable again; every invalid transition is a 409.

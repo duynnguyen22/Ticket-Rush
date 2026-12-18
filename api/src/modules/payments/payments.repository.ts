@@ -1,27 +1,28 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '../../generated/prisma/client';
-import { OrderStatus, PaymentStatus } from '../../generated/prisma/enums';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { assertPayable } from '../orders/order-state';
+import {
+  ORDER_SETTLEMENT,
+  type OrderSettlement,
+} from '../orders/order-settlement';
 
-interface Checkout {
-  status: OrderStatus;
-  expiresAt: Date | null;
-  totalAmount: bigint;
-  currency: string;
+interface Capture {
+  paymentId: string;
+  eventId: string;
+  capturedAt?: string;
 }
 
 @Injectable()
 export class PaymentsRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(ORDER_SETTLEMENT) private readonly orders: OrderSettlement,
+  ) {}
 
-  /** Serialize double clicks with concurrent cancel, expiry and confirmation. */
   reserve(orderId: string, buyerId: string, provider: string) {
     return this.prisma.$transaction(async (tx) => {
-      const order = await lockCheckout(tx, orderId, buyerId);
-      assertPayable(order);
+      const order = await this.orders.checkout(tx, orderId, buyerId);
       const pending = await tx.payment.findFirst({
-        where: { orderId, status: PaymentStatus.PENDING },
+        where: { orderId, status: { in: ['PENDING', 'SUCCEEDED'] } },
         select: { id: true, status: true },
       });
       if (pending) return pending;
@@ -37,43 +38,54 @@ export class PaymentsRepository {
     });
   }
 
-  /** A retry can repair a crash after the database write but before Queue.add. */
-  async recordSuccess(
-    id: string,
-    eventId: string,
-    provider: string,
-  ): Promise<boolean> {
-    const { count } = await this.prisma.payment.updateMany({
-      where: {
-        id,
-        provider,
-        providerEventId: null,
-        status: PaymentStatus.PENDING,
-      },
-      data: { providerEventId: eventId },
+  recordSuccess(event: Capture, provider: string): Promise<boolean> {
+    const { paymentId: id, eventId } = event;
+    const paidAt = event.capturedAt ? new Date(event.capturedAt) : new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.findFirst({
+        where: { id, provider },
+        select: { orderId: true },
+      });
+      if (!payment) throw new NotFoundException('Payment not found');
+      await this.orders.lock(tx, payment.orderId);
+      const result = await tx.payment.updateMany({
+        where: { id, status: 'PENDING', providerEventId: null },
+        data: { status: 'SUCCEEDED', providerEventId: eventId, paidAt },
+      });
+      if (result.count) return true;
+      return !!(await tx.payment.findFirst({
+        where: {
+          id,
+          status: 'SUCCEEDED',
+          providerEventId: eventId,
+          confirmedAt: null,
+        },
+        select: { id: true },
+      }));
     });
-    if (count) return true;
-
-    const payment = await this.prisma.payment.findFirst({
-      where: { id, provider },
-      select: { providerEventId: true, status: true },
-    });
-    if (!payment) throw new NotFoundException('Payment not found');
-    return (
-      payment.providerEventId === eventId &&
-      payment.status === PaymentStatus.PENDING
-    );
   }
-}
 
-async function lockCheckout(
-  tx: Prisma.TransactionClient,
-  id: string,
-  buyerId: string,
-): Promise<Checkout> {
-  const [order] = await tx.$queryRaw<Checkout[]>`
-    SELECT status, expires_at AS "expiresAt", total_amount AS "totalAmount", currency
-    FROM orders WHERE id = ${id}::uuid AND user_id = ${buyerId}::uuid FOR UPDATE`;
-  if (!order) throw new NotFoundException('Order not found');
-  return order;
+  review() {
+    return this.prisma.payment.findMany({
+      where: { needsReview: true },
+      orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        orderId: true,
+        provider: true,
+        providerEventId: true,
+        paidAt: true,
+      },
+    });
+  }
+
+  async claimStale(now: Date) {
+    return this.prisma.$queryRaw<{ id: string }[]>`
+      UPDATE payments SET updated_at = ${now} WHERE id IN (
+        SELECT id FROM payments
+        WHERE status='SUCCEEDED' AND confirmed_at IS NULL AND provider_event_id IS NOT NULL
+          AND updated_at < ${new Date(now.getTime() - 60_000)}
+        ORDER BY updated_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
+      ) RETURNING id`;
+  }
 }

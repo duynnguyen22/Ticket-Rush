@@ -20,16 +20,19 @@ export class TicketsService {
   ) {}
 
   async get(orderId: string, buyerId: string) {
-    return (await this.build(orderId, buyerId)).ticket;
+    const order = await this.tickets.findOwned(orderId, buyerId);
+    return (await this.build(order)).ticket;
   }
 
   async send(orderId: string): Promise<void> {
-    const { email, ticket } = await this.build(orderId);
+    const order = await this.tickets.findForDelivery(orderId);
+    const { email, ticket } = await this.build(order);
     await this.channel.send(email, ticket);
   }
 
-  private async build(orderId: string, buyerId?: string) {
-    const order = await this.tickets.find(orderId, buyerId);
+  private async build(
+    order: Awaited<ReturnType<TicketsRepository['findOwned']>>,
+  ) {
     if (!order) throw new NotFoundException('Order not found');
     if (order.status !== 'PAID')
       throw new ConflictException('Order is not paid');

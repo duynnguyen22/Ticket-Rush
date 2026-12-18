@@ -1,19 +1,20 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ConfirmationConsumer } from './confirmation.consumer';
-import { MockPaymentProvider } from './mock-payment.provider';
+import { WEBHOOK_SIMULATOR, type WebhookSimulator } from './payment-provider';
 import { TicketsService } from './tickets.service';
 
 @Injectable()
 export class PaymentWorkers {
   constructor(
-    private readonly mock: MockPaymentProvider,
+    @Inject(WEBHOOK_SIMULATOR) private readonly mock: WebhookSimulator,
     private readonly confirmation: ConfirmationConsumer,
     private readonly tickets: TicketsService,
   ) {}
 
   handlers() {
     return {
-      'mock-webhook': (id: string) => this.mock.deliver(id),
+      'mock-webhook': (id: string, capturedAt: string) =>
+        this.mock.deliver(id, capturedAt),
       'payment-confirmation': (id: string) => this.confirmation.process(id),
       email: (id: string) => this.tickets.send(id),
     };

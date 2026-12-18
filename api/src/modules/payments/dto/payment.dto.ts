@@ -1,4 +1,10 @@
-import { IsString, IsUUID, Length } from 'class-validator';
+import {
+  IsDateString,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+} from 'class-validator';
 import { PaymentStatus } from '../../../generated/prisma/enums';
 
 export class PaymentResponseDto {
@@ -15,4 +21,8 @@ export class PaymentWebhookDto {
   @IsString()
   @Length(1, 100)
   eventId!: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true })
+  capturedAt?: string;
 }

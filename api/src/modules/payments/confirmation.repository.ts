@@ -1,6 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  ORDER_SETTLEMENT,
+  type OrderSettlement,
+} from '../orders/order-settlement';
 import { OutboxWriter } from '../outbox/outbox.writer';
 
 export interface Confirmation {
@@ -13,6 +17,7 @@ export interface Confirmation {
 @Injectable()
 export class ConfirmationRepository {
   constructor(
+    @Inject(ORDER_SETTLEMENT) private readonly orders: OrderSettlement,
     private readonly prisma: PrismaService,
     private readonly outbox: OutboxWriter,
   ) {}
@@ -20,14 +25,20 @@ export class ConfirmationRepository {
   confirm(id: string): Promise<Confirmation> {
     return this.prisma.$transaction(async (tx) => {
       const [claimed] = await tx.payment.updateManyAndReturn({
-        where: { id, status: 'PENDING', providerEventId: { not: null } },
-        data: { status: 'SUCCEEDED', paidAt: new Date() },
-        select: { orderId: true },
+        where: {
+          id,
+          status: 'SUCCEEDED',
+          providerEventId: { not: null },
+          confirmedAt: null,
+        },
+        data: { confirmedAt: new Date() },
+        select: { orderId: true, paidAt: true },
       });
       if (!claimed) return replay(tx, id);
 
       const { orderId } = claimed;
-      const eventId = await sellHeldSeats(tx, orderId);
+      if (!claimed.paidAt) throw new Error('Missing capture timestamp');
+      const eventId = await this.orders.markPaid(tx, orderId, claimed.paidAt);
       if (eventId) {
         await this.outbox.orderPaid(tx, orderId);
       } else {
@@ -56,27 +67,4 @@ async function replay(
     eventId: payment.order.eventId,
     replay: true,
   };
-}
-
-async function sellHeldSeats(
-  tx: Prisma.TransactionClient,
-  orderId: string,
-): Promise<string | null> {
-  const [order] = await tx.order.updateManyAndReturn({
-    where: { id: orderId, status: 'PENDING', expiresAt: { gt: new Date() } },
-    data: { status: 'PAID' },
-    select: { eventId: true },
-  });
-  if (!order) return null;
-  const items = await tx.orderItem.count({ where: { orderId } });
-  const sold = await tx.seat.updateMany({
-    where: {
-      status: 'HELD',
-      orderItems: { some: { orderId, releasedAt: null } },
-    },
-    data: { status: 'SOLD', holdExpiresAt: null },
-  });
-  if (!items || sold.count !== items)
-    throw new Error(`Broken hold for order ${orderId}`);
-  return order.eventId;
 }

@@ -11,6 +11,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { ApiHeader, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import type { AuthUser } from '../../common/auth/auth-user';
@@ -40,7 +41,14 @@ export class PaymentsController {
     return this.payments.create(id, buyer.id);
   }
 
+  @Roles(UserRole.ADMIN)
+  @Get('payments/review')
+  review() {
+    return this.payments.review();
+  }
+
   @Public()
+  @SkipThrottle({ ip: true, user: true })
   @Post('payments/webhook')
   @HttpCode(200)
   @ApiHeader({

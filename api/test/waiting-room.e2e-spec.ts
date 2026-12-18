@@ -49,7 +49,12 @@ describe('Waiting room (real Redis + Postgres)', () => {
         endsAt: new Date(Date.now() + 120000),
         venue: { create: { name: 'Hall', address: '1 Test', city: 'HCMC' } },
         seats: {
-          create: { section: 'A', rowLabel: '1', seatNumber: '1', price: 100n },
+          create: ['1', '2'].map((seatNumber) => ({
+            section: 'A',
+            rowLabel: '1',
+            seatNumber,
+            price: 100n,
+          })),
         },
       },
       include: { seats: true },
@@ -115,7 +120,20 @@ describe('Waiting room (real Redis + Postgres)', () => {
     const seat = event.seats[0].id;
     await place(other, seat).set(header).expect(403);
     await place(buyer, rivalSeat).set(header).expect(403);
-    await place(buyer, seat).set(header).expect(201);
+    const responses = await Promise.all(
+      event.seats.map(({ id }) =>
+        place(buyer, id).set(header).set('Idempotency-Key', id),
+      ),
+    );
+    expect(responses.map((res) => res.status).sort()).toEqual([201, 403]);
+    const winner =
+      event.seats[responses.findIndex((res) => res.status === 201)].id;
+    await place(buyer, winner)
+      .set('Idempotency-Key', winner)
+      .expect('Idempotent-Replayed', 'true')
+      .expect(201);
+    expect((await poll(buyer)).body).toMatchObject({ admitted: false });
+    await place(buyer, seat).set(header).expect(403);
     await new Promise((resolve) => setTimeout(resolve, 1050));
     await admitter.tick();
     expect((await poll(other)).body).toMatchObject({

@@ -52,6 +52,24 @@ export class QueueStore {
     this.prefix = config.nodeEnv === 'test' ? 'test:waiting:' : 'waiting:';
   }
 
+  async consume(
+    eventId: string,
+    buyerId: string,
+    expiry: string,
+  ): Promise<boolean> {
+    const key = this.prefix + eventId + ':grant:' + buyerId;
+    const removed = await this.redis.eval(
+      `
+      if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+      return redis.call('DEL', KEYS[1])
+    `,
+      1,
+      key,
+      expiry,
+    );
+    return removed === 1;
+  }
+
   activeEvents(): Promise<string[]> {
     return this.redis.smembers(this.prefix + 'active');
   }

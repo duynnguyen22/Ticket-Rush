@@ -36,3 +36,8 @@ Three lines a day: what I did · what broke · what I learned.
 - Did — Added signed queue grants and the OrderPaid outbox. All 5,000 buyers finished in 291.98 s with 100 sales, zero oversells and checkout p95 of 28.70 ms.
 - Broke — Redis timeouts cost 63 admissions. Batching still lost 64, and a later run hit 465 TCP resets during login. A failed outbox publish left the event pending for retry.
 - Learned — Repeat a timed-out join with ZADD NX to keep its rank. SKIP LOCKED separates relays, but a crash after publication still needs duplicate-safe consumers.
+
+## 2026-12-18 · Phase 3 review
+- Did — Used the signed capture time for settlement, protected in-flight payments, added confirmation and outbox recovery, and made admission single-use.
+- Broke — Before the fix, cancellation during payment returned 200 and one grant created two orders. Tests now cover both races and recover missing and failed jobs.
+- Measured — The worker recovered in 61 s with one QR email. The 1,000-buyer burst reached 1,912 buy requests/s at 484.5 ms p95 with 900 expected conflicts, zero oversells and zero unexpected errors.

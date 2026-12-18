@@ -37,6 +37,16 @@ export class OutboxRepository {
     });
   }
 
+  recover(before: Date) {
+    return this.prisma.$executeRaw`
+      UPDATE outbox_events SET published_at=NULL WHERE id IN (
+        SELECT e.id FROM outbox_events e
+        WHERE e.type='OrderPaid' AND e.published_at < ${before}
+          AND NOT EXISTS (SELECT 1 FROM order_event_receipts r WHERE r.event_id=e.id)
+        ORDER BY e.published_at,e.id LIMIT 100 FOR UPDATE SKIP LOCKED
+      )`;
+  }
+
   async received(eventId: string): Promise<boolean> {
     return !!(await this.prisma.orderEventReceipt.findUnique({
       where: { eventId },

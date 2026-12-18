@@ -1,4 +1,7 @@
-import { PaymentQueues } from '../src/modules/payments/payment-queues';
+import {
+  PAYMENT_QUEUES,
+  type PaymentQueuePort,
+} from '../src/modules/payments/payment-queues';
 import { Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
@@ -31,7 +34,7 @@ describe('Outbox (real Postgres + BullMQ)', () => {
     enqueue.mockReset();
     for (const ctx of [first, second])
       jest
-        .spyOn(ctx.app.get(PaymentQueues), 'enqueue')
+        .spyOn(ctx.app.get<PaymentQueuePort>(PAYMENT_QUEUES), 'enqueue')
         .mockImplementation(enqueue);
   });
   afterEach(() => jest.restoreAllMocks());
@@ -100,6 +103,50 @@ describe('Outbox (real Postgres + BullMQ)', () => {
       ['email', id],
       ['email', id],
     ]);
+  });
+
+  it('dead-letters exhausted scheduling and republishes only missing receipts', async () => {
+    const aggregateId = randomUUID();
+    const queue = first.app.get<Queue<OrderEvent>>(ORDER_EVENTS);
+    expect(queue.defaultJobOptions.attempts).toBe(10);
+    const dlq = new Queue('order-events-dlq', {
+      prefix: queue.opts.prefix,
+      connection: { url: process.env.REDIS_URL },
+    });
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    enqueue.mockRejectedValueOnce(new Error('email unavailable'));
+    try {
+      await first.prisma.$transaction((tx) =>
+        writer.orderPaid(tx, aggregateId),
+      );
+      const event = await first.prisma.outboxEvent.findFirstOrThrow({
+        where: { aggregateId },
+      });
+      await first.prisma.outboxEvent.update({
+        where: { id: event.id },
+        data: { publishedAt: new Date(0) },
+      });
+      await queue.add(event.type, event, { jobId: event.id, attempts: 1 });
+      await eventually(
+        async () => !!(await dlq.getJob('OrderPaid-' + event.id)),
+      );
+      const receipt = () =>
+        first.prisma.orderEventReceipt.findUnique({
+          where: { eventId: event.id },
+        });
+      expect(await receipt()).toBeNull();
+      const relay = first.app.get(OutboxRelay);
+      expect(await relay.recover()).toBe(1);
+      expect(await relay.tick()).toBe(1);
+      await eventually(async () => !!(await receipt()));
+      expect(await relay.recover(new Date(Date.now() + 900000))).toBe(0);
+      expect(enqueue.mock.calls).toEqual([
+        ['email', aggregateId],
+        ['email', aggregateId],
+      ]);
+    } finally {
+      await dlq.close();
+    }
   });
 
   it('keeps failed publications pending until the next successful tick', async () => {
