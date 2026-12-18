@@ -2,11 +2,13 @@
 import http from "k6/http";
 import { check } from "k6";
 import exec from "k6/execution";
-import { Trend } from "k6/metrics";
+import { Counter, Rate, Trend } from "k6/metrics";
 
 const base = __ENV.BASE_URL || "http://localhost:3000";
 const label = __ENV.LABEL || "manual";
 const duration = __ENV.DURATION || "30s";
+const eventRequests = new Counter("event_requests");
+const eventErrors = new Rate("event_errors");
 const details = new Trend("event_duration", true);
 const seats = new Trend("seat_map_duration", true);
 const eventRate = Number(__ENV.EVENT_RATE || 100);
@@ -44,6 +46,8 @@ export function setup() {
 
 export function readEvent(url) {
   const response = http.get(url);
+  eventRequests.add(1);
+  eventErrors.add(response.status !== 200);
   details.add(response.timings.duration);
   check(response, {
     "event includes availability": (r) =>
@@ -66,6 +70,8 @@ export function handleSummary(data) {
     duration,
     eventRate,
     mapRate,
+    eventReqPerSec: m.event_requests?.values.rate,
+    eventErrorRate: m.event_errors?.values.rate,
     eventP95Ms: m.event_duration?.values["p(95)"],
     seatMapP95Ms: m.seat_map_duration?.values["p(95)"],
     reqPerSec: m.http_reqs.values.rate,

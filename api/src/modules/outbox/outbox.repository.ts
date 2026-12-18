@@ -37,6 +37,12 @@ export class OutboxRepository {
     });
   }
 
+  async received(eventId: string): Promise<boolean> {
+    return !!(await this.prisma.orderEventReceipt.findUnique({
+      where: { eventId },
+    }));
+  }
+
   async recordOnce(eventId: string): Promise<void> {
     await this.prisma.orderEventReceipt.createMany({
       data: [{ eventId }],

@@ -79,8 +79,10 @@ const result = await db.query(`
   SELECT o.status, p.status AS payment, p.needs_review, s.status AS seat
   FROM orders o JOIN payments p ON p.order_id=o.id
   JOIN order_items i ON i.order_id=o.id JOIN seats s ON s.id=i.seat_id
-  WHERE o.id=$1 AND p.provider_event_id IS NOT NULL`, [process.argv[2]]);
+  JOIN outbox_events e ON e.aggregate_id=o.id AND e.type='OrderPaid'
+  JOIN order_event_receipts r ON r.event_id=e.id
+  WHERE o.id=$1 AND p.provider_event_id IS NOT NULL AND e.published_at IS NOT NULL`, [process.argv[2]]);
 await db.end();
 assert.deepEqual(result.rows, [{status:'PAID', payment:'SUCCEEDED', needs_review:false, seat:'SOLD'}]);
 JS
-echo "PASS: PAID transitions=$transitions, SUCCEEDED payments=1, SOLD seats=1, matching QR emails=$emails"
+echo "PASS: PAID transitions=$transitions, SUCCEEDED payments=1, SOLD seats=1, published OrderPaid with receipt=1, matching QR emails=$emails"

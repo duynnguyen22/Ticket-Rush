@@ -8,6 +8,7 @@ const base = __ENV.BASE_URL || "http://localhost:3000";
 const buyers = Number(__ENV.BUYERS || 5000);
 const seats = Math.min(100, buyers);
 const label = __ENV.LABEL || "flash-sale";
+const admissionElapsed = new Trend("admission_elapsed", true);
 const admitted = new Counter("admitted");
 const conflicts = new Counter("seat_conflicts");
 const payments = new Counter("payments_started");
@@ -41,12 +42,10 @@ export function setup() {
     .slice(0, seats)
     .map((s) => s.id);
   if (ids.length !== seats) exec.test.abort("Expected fresh section A seats");
-  const paths = http.get(`${base}/docs-json`).json("paths");
-  const payment = paths["/orders/{id}/payments"] ? "payments" : "pay";
-  return { eventId: event.id, ids, payment };
+  return { eventId: event.id, ids };
 }
 
-export default function ({ eventId, ids, payment }) {
+export default function ({ eventId, ids }) {
   const buyer = exec.vu.idInTest;
   // Spread TCP accepts, then keep the connection warm by polling every ~2s.
   sleep((buyer - 1) / 200);
@@ -58,9 +57,10 @@ export default function ({ eventId, ids, payment }) {
   };
   const grant = waitForAdmission(eventId, headers);
   if (!grant) return;
+  admissionElapsed.add(exec.instance.currentTestRunDuration);
   admitted.add(1);
   const orderId = reserve(ids[(buyer - 1) % ids.length], headers, grant);
-  if (orderId) pay(orderId, headers, payment);
+  if (orderId) pay(orderId, headers);
 }
 
 function ok(response, expected) {
@@ -110,10 +110,10 @@ function reserve(seat, headers, grant) {
   return ok(res, 201) && res.json("id");
 }
 
-function pay(order, headers, payment) {
-  const url = `${base}/orders/${order}/${payment}`;
+function pay(order, headers) {
+  const url = `${base}/orders/${order}/payments`;
   const res = http.post(url, "{}", { headers, tags: { name: "pay" } });
-  if (ok(res, payment === "payments" ? 201 : 200)) payments.add(1);
+  if (ok(res, 201)) payments.add(1);
 }
 
 export function handleSummary(data) {
@@ -122,6 +122,8 @@ export function handleSummary(data) {
     label,
     buyers,
     seats,
+    lastAdmissionObservedMs: m.admission_elapsed?.values.max,
+    runDurationMs: data.state.testRunDurationMs,
     admitted: m.admitted?.values.count || 0,
     seatConflicts409: m.seat_conflicts?.values.count || 0,
     paymentsStarted: m.payments_started?.values.count || 0,

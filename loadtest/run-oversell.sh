@@ -17,5 +17,5 @@ k6 run --quiet -e LABEL="$RUN" loadtest/oversell.js
 echo "== DB check =="
 # Query the same database Prisma seeded even when several worktrees share Compose.
 db=$(node --env-file-if-exists=.env -p 'new URL(process.env.DATABASE_URL).pathname.slice(1)')
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$1"' sh "$db" \
+docker compose exec -T postgres sh -c 'psql -A -U "$POSTGRES_USER" -d "$1"' sh "$db" \
   < loadtest/check-oversell.sql | tee "loadtest/results/${RUN}-db.txt"

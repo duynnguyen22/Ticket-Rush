@@ -74,6 +74,27 @@ describe('Shared rate limits (e2e)', () => {
     await login(second, randomUUID() + '@rate.test').expect(401);
   });
 
+  it('limits joins separately from two-second polls', async () => {
+    const token = await loginAs(first, email);
+    const path = '/events/' + randomUUID() + '/queue';
+    const auth = { Authorization: 'Bearer ' + token };
+    await http(first).post(path).set(auth).expect(404);
+    await http(second).post(path).set(auth).expect(404);
+    await http(first).post(path).set(auth).expect(429);
+    await redis.del(ipKey);
+    for (let i = 0; i < 3; i++)
+      await http(second).get(path).set(auth).expect(200);
+  });
+
+  it('applies only the IP budget to signed webhook routes', async () => {
+    for (let i = 0; i < 3; i++)
+      await http(first)
+        .post('/payments/webhook')
+        .send({ paymentId: randomUUID(), eventId: randomUUID() })
+        .expect(401);
+    expect(await redis.get(ipKey)).toBe('3');
+  });
+
   it('shares the order budget per authenticated buyer and separates payment attempts', async () => {
     const token = await loginAs(first, email);
     const post = (ctx: TestContext, path = '/orders') =>
@@ -82,7 +103,7 @@ describe('Shared rate limits (e2e)', () => {
     await post(second).expect(400);
     await post(first).expect(429);
     const pay = (ctx: TestContext) =>
-      post(ctx, '/orders/' + randomUUID() + '/pay');
+      post(ctx, '/orders/' + randomUUID() + '/payments');
     await redis.del(ipKey);
     await pay(first).expect(404);
     await pay(second).expect(404);

@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { confirmed, initiate, listenForPayments } from './payment-helpers';
 import Redis from 'ioredis';
 import request from 'supertest';
 import {
@@ -29,6 +31,7 @@ describe('Event summary cache (e2e)', () => {
 
   beforeAll(async () => {
     ctx = await createTestApp();
+    await listenForPayments(ctx);
     redis = ctx.app.get(REDIS_CLIENT);
     await resetDatabase(ctx.prisma);
     const organizerId = await createUser(
@@ -138,7 +141,8 @@ describe('Event summary cache (e2e)', () => {
     const before = await available();
     const id = await hold(0);
     expect(await available()).toBe(before - 1);
-    await post('/orders/' + id + '/pay').expect(200);
+    await confirmed(ctx, await initiate(ctx, id, token));
+    for (let i = 0; i < 50 && (await redis.exists(key())); i++) await delay(10);
     expect(await redis.exists(key())).toBe(0);
     expect(await available()).toBe(before - 1);
   });

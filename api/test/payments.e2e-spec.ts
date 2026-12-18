@@ -3,6 +3,7 @@ import { toDataURL } from 'qrcode';
 import { createHmac, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AppConfigService } from '../src/config/app-config.service';
+import { OutboxWriter } from '../src/modules/outbox/outbox.writer';
 import { PaymentQueues } from '../src/modules/payments/payment-queues';
 import request from 'supertest';
 import { HoldExpiryService } from '../src/modules/orders/hold-expiry.service';
@@ -78,6 +79,34 @@ describe('Signed payments (e2e)', () => {
     });
   });
 
+  it('retries the full sale if writing OrderPaid fails', async () => {
+    const { id } = bodyOf<OrderBody>(
+      await createOrder([seatIds[0]]).expect(201),
+    );
+    const writer = ctx.app.get(OutboxWriter);
+    const write = writer.orderPaid.bind(writer);
+    const publish = jest
+      .spyOn(writer, 'orderPaid')
+      .mockImplementationOnce(async (tx, orderId) => {
+        await write(tx, orderId);
+        throw new Error('rollback after outbox insert');
+      });
+    try {
+      await confirmed(ctx, await initiate(ctx, id, token));
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(
+        await ctx.prisma.outboxEvent.count({
+          where: { aggregateId: id, type: 'OrderPaid' },
+        }),
+      ).toBe(1);
+      expect(
+        await ctx.prisma.order.findUniqueOrThrow({ where: { id } }),
+      ).toMatchObject({ status: 'PAID' });
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
   it('rejects an invalid signature before recording an event', async () => {
     const { id } = bodyOf<OrderBody>(
       await createOrder([seatIds[7]]).expect(201),
@@ -106,6 +135,9 @@ describe('Signed payments (e2e)', () => {
     expect((await confirmed(ctx, paymentId)).needsReview).toBe(true);
     const order = await ctx.prisma.order.findUniqueOrThrow({ where: { id } });
     expect(order.status).toBe('EXPIRED');
+    expect(
+      await ctx.prisma.outboxEvent.count({ where: { aggregateId: id } }),
+    ).toBe(0);
     const seat = await ctx.prisma.seat.findUniqueOrThrow({
       where: { id: seatIds[8] },
     });

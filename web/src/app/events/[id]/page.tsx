@@ -37,9 +37,9 @@ async function EventDetail({
   }
 
   const queueMode =
-    isQueueFlagEnabled(query.queue) ||
-    event.waitingRoomEnabled === true ||
-    process.env.NEXT_PUBLIC_WAITING_ROOM_ENABLED === "true";
+    event.waitingRoomEnabled ??
+    (isQueueFlagEnabled(query.queue) ||
+      process.env.NEXT_PUBLIC_WAITING_ROOM_ENABLED === "true");
 
   return (
     <div className={styles.page}>

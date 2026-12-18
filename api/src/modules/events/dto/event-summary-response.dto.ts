@@ -9,10 +9,15 @@ export class EventSummaryResponseDto {
   venueName!: string;
   venueCity!: string;
   availableSeats!: number;
+  waitingRoomEnabled!: boolean;
 
-  static from(event: EventSummary): EventSummaryResponseDto {
+  static from(
+    event: EventSummary,
+    waitingRoomEnabled: boolean,
+  ): EventSummaryResponseDto {
     return {
       ...event,
+      waitingRoomEnabled,
       startsAt: event.startsAt.toISOString(),
       endsAt: event.endsAt.toISOString(),
     };

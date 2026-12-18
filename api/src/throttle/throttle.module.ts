@@ -16,11 +16,19 @@ function requestOf(context: ExecutionContext): AuthenticatedRequest {
   return context.switchToHttp().getRequest<AuthenticatedRequest>();
 }
 
+function queuePoll(context: ExecutionContext): boolean {
+  const { method, path } = requestOf(context);
+  return method === 'GET' && /^\/events\/[^/]+\/queue\/?$/i.test(path);
+}
+
 function strictRoute(context: ExecutionContext): boolean {
   const { method, path } = requestOf(context);
   return (
-    method === 'POST' &&
-    /^\/(auth\/login|orders(?:\/[^/]+\/(?:pay|payments))?)\/?$/i.test(path)
+    queuePoll(context) ||
+    (method === 'POST' &&
+      /^\/(auth\/login|orders(?:\/[^/]+\/payments)?|events\/[^/]+\/queue)\/?$/i.test(
+        path,
+      ))
   );
 }
 
@@ -55,7 +63,8 @@ function options(
       {
         name: 'user',
         ttl,
-        limit: config.throttleUserLimit,
+        limit: (ctx) =>
+          queuePoll(ctx) ? config.throttleTtlSeconds : config.throttleUserLimit,
         skipIf: (ctx) => !config.throttleEnabled || !strictRoute(ctx),
         getTracker: (_, ctx) => identity(ctx),
         generateKey: (ctx, id) =>

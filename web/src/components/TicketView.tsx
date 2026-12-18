@@ -19,16 +19,12 @@ type TicketLoadState =
   | { kind: "error"; message: string; retryable: boolean };
 
 function formatTicketSeat(seat: TicketSeat): string {
-  const row = seat.rowLabel ?? seat.row ?? "";
-  const num =
-    seat.seatNumber ?? (seat.number !== undefined ? String(seat.number) : "");
+  const { rowLabel: row, seatNumber: num } = seat;
   return `Section ${seat.section}, Row ${row}, Seat ${num}`;
 }
 
 function ticketSeatKey(seat: TicketSeat, index: number): string {
-  const row = seat.rowLabel ?? seat.row ?? "";
-  const num =
-    seat.seatNumber ?? (seat.number !== undefined ? String(seat.number) : "");
+  const { rowLabel: row, seatNumber: num } = seat;
   return `${seat.section}-${row}-${num}-${index}`;
 }
 

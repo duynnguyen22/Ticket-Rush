@@ -1,5 +1,7 @@
 import { Module, OnApplicationBootstrap } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
+import { EventsModule } from '../events/events.module';
+import { OutboxModule } from '../outbox/outbox.module';
 import { ConfirmationConsumer } from './confirmation.consumer';
 import { ConfirmationRepository } from './confirmation.repository';
 import { MockPaymentProvider } from './mock-payment.provider';
@@ -17,6 +19,7 @@ import { TicketsRepository } from './tickets.repository';
 import { TicketsService } from './tickets.service';
 
 @Module({
+  imports: [EventsModule, OutboxModule],
   controllers: [PaymentsController],
   providers: [
     PaymentsRepository,

@@ -1,11 +1,6 @@
 import { Inject, Module, OnModuleDestroy } from '@nestjs/common';
-import { Queue, Worker } from 'bullmq';
-import {
-  ORDER_EVENTS,
-  ORDER_EVENT_WORKER,
-  queueProvider,
-  workerProvider,
-} from './order-events';
+import { Queue } from 'bullmq';
+import { ORDER_EVENTS, queueProvider, OrderEvents } from './order-events';
 import { OutboxWriter } from './outbox.writer';
 import { OutboxRepository } from './outbox.repository';
 import { OutboxRelay } from './outbox.relay';
@@ -16,18 +11,14 @@ import { OutboxRelay } from './outbox.relay';
     OutboxRepository,
     OutboxRelay,
     queueProvider,
-    workerProvider,
+    OrderEvents,
   ],
-  exports: [OutboxWriter],
+  exports: [OutboxWriter, OrderEvents],
 })
 export class OutboxModule implements OnModuleDestroy {
-  constructor(
-    @Inject(ORDER_EVENTS) private readonly queue: Queue,
-    @Inject(ORDER_EVENT_WORKER) private readonly worker: Worker,
-  ) {}
+  constructor(@Inject(ORDER_EVENTS) private readonly queue: Queue) {}
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker.close();
     await this.queue.close();
   }
 }

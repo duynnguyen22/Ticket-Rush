@@ -1,3 +1,4 @@
+import { PaymentQueues } from '../src/modules/payments/payment-queues';
 import { Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
@@ -25,6 +26,14 @@ describe('Outbox (real Postgres + BullMQ)', () => {
     await Promise.all([first.app.close(), second.app.close()]);
   });
 
+  const enqueue = jest.fn();
+  beforeEach(() => {
+    enqueue.mockReset();
+    for (const ctx of [first, second])
+      jest
+        .spyOn(ctx.app.get(PaymentQueues), 'enqueue')
+        .mockImplementation(enqueue);
+  });
   afterEach(() => jest.restoreAllMocks());
 
   it('discards the event if the calling transaction rolls back', async () => {
@@ -59,15 +68,38 @@ describe('Outbox (real Postgres + BullMQ)', () => {
     const job = await queues[0].getJob(row.id);
     if (!job) throw new Error('Missing OrderPaid job');
     expect(job.name).toBe('OrderPaid');
+    await eventually(() => job.isCompleted());
     const duplicate = await queues[0].add('OrderPaid', job.data);
     await eventually(
       async () => (await job.isCompleted()) && (await duplicate.isCompleted()),
     );
+    expect(enqueue.mock.calls).toEqual([['email', orderId]]);
     expect(
       await first.prisma.orderEventReceipt.count({
         where: { eventId: row.id },
       }),
     ).toBe(1);
+  });
+
+  it('retries failed email scheduling before acknowledging OrderPaid', async () => {
+    const id = randomUUID();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    enqueue.mockRejectedValueOnce(new Error('email queue unavailable'));
+    await first.prisma.$transaction((tx) => writer.orderPaid(tx, id));
+    expect(await first.app.get(OutboxRelay).tick()).toBe(1);
+    const row = await first.prisma.outboxEvent.findFirstOrThrow({
+      where: { aggregateId: id },
+    });
+    await eventually(
+      async () =>
+        (await first.prisma.orderEventReceipt.count({
+          where: { eventId: row.id },
+        })) === 1,
+    );
+    expect(enqueue.mock.calls).toEqual([
+      ['email', id],
+      ['email', id],
+    ]);
   });
 
   it('keeps failed publications pending until the next successful tick', async () => {

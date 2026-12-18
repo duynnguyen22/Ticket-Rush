@@ -55,6 +55,12 @@ done
   echo "paid|active|distinct_seats|unpublished|orders_with_receipt|order_paid_events"
   echo "$actual"
   echo "waiting=$queued"
+  sql -A -c "SELECT
+    EXTRACT(EPOCH FROM max(e.published_at)-min(e.created_at)) AS first_event_to_last_publish_s,
+    EXTRACT(EPOCH FROM max(r.received_at)-min(e.created_at)) AS first_event_to_last_receipt_s,
+    EXTRACT(EPOCH FROM max(r.received_at)-max(e.created_at)) AS last_event_to_last_receipt_s
+    FROM outbox_events e JOIN order_event_receipts r ON r.event_id=e.id
+    WHERE e.type='OrderPaid'"
   curl -fsS "$base/health"
   echo
 } | tee "$result-db.txt"

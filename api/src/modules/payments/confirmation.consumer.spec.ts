@@ -2,11 +2,11 @@ import { Test } from '@nestjs/testing';
 import { AppConfigService } from '../../config/app-config.service';
 import { ConfirmationConsumer } from './confirmation.consumer';
 import { ConfirmationRepository } from './confirmation.repository';
-import { PaymentQueues } from './payment-queues';
+import { EVENT_CACHE } from '../events/event-cache';
 
 describe('ConfirmationConsumer', () => {
   const confirm = jest.fn();
-  const enqueue = jest.fn();
+  const invalidate = jest.fn();
   let consumer: ConfirmationConsumer;
 
   beforeEach(async () => {
@@ -15,48 +15,47 @@ describe('ConfirmationConsumer', () => {
       providers: [
         ConfirmationConsumer,
         { provide: ConfirmationRepository, useValue: { confirm } },
-        { provide: PaymentQueues, useValue: { enqueue } },
+        { provide: EVENT_CACHE, useValue: { invalidate } },
         { provide: AppConfigService, useValue: { paymentJobDelayMs: 0 } },
       ],
     }).compile();
     consumer = module.get(ConfirmationConsumer);
   });
 
-  it('repairs the commit-to-email gap with the same job ID on replay', async () => {
+  it('evicts a paid event after commit and on replay', async () => {
     confirm
       .mockResolvedValueOnce({
         orderId: 'o',
+        eventId: 'event',
         needsReview: false,
         replay: false,
       })
       .mockResolvedValueOnce({
         orderId: 'o',
+        eventId: 'event',
         needsReview: false,
         replay: true,
       });
-    enqueue.mockRejectedValueOnce(new Error('Redis offline'));
-    await expect(consumer.process('p')).rejects.toThrow('Redis offline');
+    await consumer.process('p');
     await consumer.process('p');
     expect(confirm).toHaveBeenCalledWith('p');
-    expect(enqueue.mock.calls).toEqual([
-      ['email', 'o'],
-      ['email', 'o'],
-    ]);
+    expect(invalidate.mock.calls).toEqual([['event'], ['event']]);
   });
 
-  it('does not issue a ticket for a late capture', async () => {
+  it('skips invalidation for a late capture', async () => {
     confirm.mockResolvedValue({
       orderId: 'o',
+      eventId: 'event',
       needsReview: true,
       replay: false,
     });
     await consumer.process('p');
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it('propagates database errors for BullMQ to retry', async () => {
     confirm.mockRejectedValue(new Error('transaction aborted'));
     await expect(consumer.process('p')).rejects.toThrow('transaction aborted');
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });

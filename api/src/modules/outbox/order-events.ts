@@ -1,17 +1,16 @@
-import { Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import { AppConfigService } from '../../config/app-config.service';
 import { OrderEvent, OutboxRepository } from './outbox.repository';
 
 export const ORDER_EVENTS = Symbol('ORDER_EVENTS');
-export const ORDER_EVENT_WORKER = Symbol('ORDER_EVENT_WORKER');
 const NAME = 'order-events';
 const logger = new Logger(NAME);
 
 function options(config: AppConfigService) {
   return {
     connection: { url: config.redisUrl },
-    prefix: config.nodeEnv === 'test' ? 'bull-test' : 'bull',
+    prefix: config.nodeEnv === 'test' ? `bull-test-${process.pid}` : 'bull',
   };
 }
 
@@ -37,19 +36,33 @@ export const queueProvider = {
   },
 };
 
-export const workerProvider = {
-  provide: ORDER_EVENT_WORKER,
-  inject: [AppConfigService, OutboxRepository],
-  useFactory(config: AppConfigService, repository: OutboxRepository) {
-    const worker = new Worker<OrderEvent>(
+@Injectable()
+export class OrderEvents {
+  private worker?: Worker<OrderEvent>;
+
+  constructor(
+    private readonly config: AppConfigService,
+    private readonly repository: OutboxRepository,
+  ) {}
+
+  start(onPaid: (orderId: string) => Promise<void>): void {
+    if (this.worker) return;
+    this.worker = new Worker<OrderEvent>(
       NAME,
-      (job) => repository.recordOnce(job.data.id),
-      options(config),
+      async ({ data }) => {
+        if (await this.repository.received(data.id)) return;
+        if (data.type === 'OrderPaid') await onPaid(data.aggregateId);
+        await this.repository.recordOnce(data.id);
+      },
+      options(this.config),
     );
-    worker.on('error', (error) => logger.error(error));
-    worker.on('failed', (job, error) =>
-      logger.error(`Event ${job?.id} failed`, error),
+    this.worker.on('error', (error) => logger.error(error));
+    this.worker.on('failed', (job, error) =>
+      logger.error('Event ' + job?.id + ' failed', error),
     );
-    return worker;
-  },
-};
+  }
+
+  async stop(): Promise<void> {
+    await this.worker?.close();
+  }
+}

@@ -76,13 +76,7 @@ export interface PaymentResponse {
   status: PaymentStatus;
 }
 
-export interface TicketSeat {
-  section: string;
-  rowLabel?: string;
-  seatNumber?: string;
-  row?: string;
-  number?: string | number;
-}
+export type TicketSeat = Pick<Seat, "section" | "rowLabel" | "seatNumber">;
 
 export interface TicketResponse {
   orderId: string;

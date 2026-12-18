@@ -1,8 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AppConfigService } from '../../config/app-config.service';
 import { ConfirmationRepository } from './confirmation.repository';
-import { PaymentQueues } from './payment-queues';
+import { EVENT_CACHE, type EventCache } from '../events/event-cache';
 
 @Injectable()
 export class ConfirmationConsumer {
@@ -10,7 +10,7 @@ export class ConfirmationConsumer {
 
   constructor(
     private readonly confirmations: ConfirmationRepository,
-    private readonly queues: PaymentQueues,
+    @Inject(EVENT_CACHE) private readonly cache: EventCache,
     private readonly config: AppConfigService,
   ) {}
 
@@ -18,7 +18,7 @@ export class ConfirmationConsumer {
     this.logger.log(`Confirming payment ${paymentId}`);
     if (this.config.paymentJobDelayMs)
       await delay(this.config.paymentJobDelayMs);
-    const { orderId, needsReview, replay } =
+    const { orderId, eventId, needsReview, replay } =
       await this.confirmations.confirm(paymentId);
     if (needsReview) {
       this.logger.warn(
@@ -27,7 +27,6 @@ export class ConfirmationConsumer {
       return;
     }
     if (!replay) this.logger.log(`Order ${orderId} transitioned to PAID`);
-    // A worker can die after COMMIT but before enqueueing the ticket.
-    await this.queues.enqueue('email', orderId);
+    if (eventId) await this.cache.invalidate(eventId);
   }
 }

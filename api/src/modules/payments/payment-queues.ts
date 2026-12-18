@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Job, Queue, Worker } from 'bullmq';
 import { AppConfigService } from '../../config/app-config.service';
+import { OrderEvents } from '../outbox/order-events';
 
 const queues = ['mock-webhook', 'payment-confirmation', 'email'] as const;
 type QueueName = (typeof queues)[number];
@@ -17,7 +18,10 @@ export class PaymentQueues implements OnModuleDestroy {
   private readonly archiving = new Set<Promise<void>>();
   private readonly deadLetters: Queue<Payload & { reason: string }>;
 
-  constructor(private readonly config: AppConfigService) {
+  constructor(
+    private readonly config: AppConfigService,
+    private readonly events: OrderEvents,
+  ) {
     const options = {
       connection: { url: config.redisUrl, maxRetriesPerRequest: 1 },
       prefix: this.prefix,
@@ -48,6 +52,7 @@ export class PaymentQueues implements OnModuleDestroy {
 
   start(handlers: Handlers): void {
     if (this.workers.length) return;
+    this.events.start((orderId) => this.enqueue('email', orderId));
     for (const name of queues) {
       const worker = new Worker<Payload>(
         name,
@@ -86,6 +91,7 @@ export class PaymentQueues implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    await this.events.stop();
     await Promise.all(this.workers.map((worker) => worker.close()));
     await Promise.all(this.archiving);
     const queues = [...this.producers.values(), this.deadLetters];
